@@ -1,29 +1,35 @@
 import { useEffect, useRef, useState } from "react";
-import type { AnimationAction, AnimationClip, AnimationMixer, Group, Mesh, Object3D, PerspectiveCamera, WebGLRenderer } from "three";
+import type { AnimationAction, AnimationClip, AnimationMixer, Box3, Group, Mesh, Object3D, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { TabIcon } from "./icons";
-import { CAMERA_PRESETS, cameraPreset, isGlb } from "./modelTools.mjs";
+import { CAMERA_PRESETS, cameraPreset } from "./modelTools.mjs";
+import { isRealPerson } from "./realPerson.mjs";
 import {
-  DEFAULT_SELECTION, PRESETS, STUDIO_MODEL, clipPhase, fitStageDistance, heightScale,
-  lineupPositions, pickDefaultClip, stageSize, togglePreset,
+  CAST, DEFAULT_SELECTION, IMPORT_HEIGHT, MIN_BORROWED_TRACKS, castFromFile, clipPhase, fitStageDistance,
+  heightScale, lineupPositions, pickDefaultClip, retargetTracks, stageSize, toggleId,
 } from "./peopleStudio.mjs";
 
-// People Studio: the rigged model in /characters/fashion-model.glb on a grid floor, at one or several body
-// heights in a row, all playing one of the model's own animation clips (for example SambaDance).
-// Nothing is drawn by hand here: if the .glb is missing the studio says so instead of showing a stand-in.
+// People Studio: real rigged people on a grid floor, side by side, all dancing.
+// Each person is a different model file (see CAST), or a rigged .glb imported here. Nothing is drawn by hand:
+// a missing model is reported as NOT FOUND instead of showing a stand-in figure.
+// A person whose file has no dance of its own borrows the rotations of another person's clip (same bone names).
 
 type Three = typeof import("three");
-type View = (typeof CAMERA_PRESETS)[number];
+type Status = "loading" | "ready" | "missing";
+interface Item { id: string; label: string; height: number }
+
+interface Loaded { base: Object3D; box: Box3; size: Vector3; centre: Vector3; clips: AnimationClip[]; nodes: Set<string> }
+interface Stand { id: string; holder: Group; model: Object3D; mixer: AnimationMixer }
 
 interface Api {
   setPeople: (ids: string[]) => void;
   setClip: (name: string | null) => void;
   setPaused: (paused: boolean) => void;
-  setView: (view: View) => void;
+  setView: (view: string) => void;
+  importModel: (fileName: string, bytes: ArrayBuffer) => Promise<Item>;
+  listClips: () => string[];
 }
-
-interface Stand { holder: Group; mixer: AnimationMixer; actions: Map<string, AnimationAction> }
 
 const VIEW_LABELS: Record<string, string> = {
   front: "មុខ · Front",
@@ -36,18 +42,22 @@ const VIEW_LABELS: Record<string, string> = {
 const box: React.CSSProperties = { background: "rgba(127,127,127,0.12)", borderRadius: 10, padding: 10, marginTop: 10 };
 const cls = (on: boolean): string => (on ? "filter active" : "filter");
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const BUILT_IN: Item[] = CAST.map((c) => ({ id: c.id, label: c.label, height: c.height }));
 
 export default function PeopleStudio() {
   const hostRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const apiRef = useRef<Api | null>(null);
   const turnRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [err, setErr] = useState("");
+  const [cast, setCast] = useState<Item[]>(BUILT_IN);
+  const [status, setStatus] = useState<Record<string, Status>>({});
   const [selected, setSelected] = useState<string[]>(DEFAULT_SELECTION);
   const [clips, setClips] = useState<string[]>([]);
   const [clip, setClip] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
-  const [view, setView] = useState<View>("front");
+  const [view, setView] = useState("front");
   const [turn, setTurn] = useState(false);
 
   useEffect(() => {
@@ -65,23 +75,6 @@ export default function PeopleStudio() {
         const { clone } = await import("three/examples/jsm/utils/SkeletonUtils.js");
         const host = hostRef.current;
         if (disposed || !host) return;
-
-        // A dev server answers a missing file with an HTML page, so check the bytes and not only the status.
-        const res = await fetch(STUDIO_MODEL);
-        const buf = res.ok ? await res.arrayBuffer() : null;
-        if (disposed) return;
-        if (!buf || !isGlb(buf)) throw new Error(`NOT FOUND: public${STUDIO_MODEL} (a rigged .glb is needed)`);
-        const gltf: GLTF = await new Promise((ok, fail) =>
-          new GLTFLoader().parse(buf, "", ok, (e) => fail(e instanceof Error ? e : new Error("The model could not be read"))));
-        if (disposed) return;
-
-        const base = gltf.scene;
-        base.updateMatrixWorld(true);
-        const baseBox = new T.Box3().setFromObject(base);
-        const baseSize = baseBox.getSize(new T.Vector3());
-        const baseCentre = baseBox.getCenter(new T.Vector3());
-        if (!(baseSize.y > 0)) throw new Error("The model has no height");
-        const animations: AnimationClip[] = gltf.animations;
 
         const gl = new T.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
         renderer = gl;
@@ -107,11 +100,57 @@ export default function PeopleStudio() {
         controls.autoRotateSpeed = 1.5;
         controls.maxPolarAngle = Math.PI * 0.495;
 
+        const items = new Map<string, Item>(BUILT_IN.map((c) => [c.id, c]));
+        const loaded = new Map<string, Loaded>();
+        const borrowed = new Map<string, AnimationClip | null>();
         let stands: Stand[] = [];
-        let heights: number[] = [PRESETS[0].height];
+        let heights: number[] = [BUILT_IN[0].height];
         let current: string | null = null;
-        let currentView: View = "front";
+        let currentView = "front";
         let isPaused = false;
+
+        const parse = (bytes: ArrayBuffer): Promise<GLTF> =>
+          new Promise((ok, fail) => new GLTFLoader().parse(bytes, "", ok, (e) => fail(e instanceof Error ? e : new Error("The model could not be read"))));
+
+        // Measures a model once; every person made from it is a clone scaled to the wanted height.
+        const prepare = (gltf: GLTF): Loaded => {
+          const base = gltf.scene;
+          base.updateMatrixWorld(true);
+          const bounds = new T.Box3().setFromObject(base);
+          const size = bounds.getSize(new T.Vector3());
+          if (!(size.y > 0)) throw new Error("The model has no height");
+          const nodes = new Set<string>();
+          base.traverse((o) => { if (o.name) nodes.add(o.name); });
+          return { base, box: bounds, size, centre: bounds.getCenter(new T.Vector3()), clips: gltf.animations, nodes };
+        };
+
+        const clipNames = (): string[] => {
+          const names: string[] = [];
+          loaded.forEach((l) => l.clips.forEach((c) => { if (c.name && !names.includes(c.name)) names.push(c.name); }));
+          return names;
+        };
+
+        // The clip a person plays: its own, or another person's rotations on this person's bones.
+        const clipFor = (id: string, name: string): AnimationClip | null => {
+          const own = loaded.get(id);
+          if (!own) return null;
+          const mine = own.clips.find((c) => c.name === name);
+          if (mine) return mine;
+          const memo = `${id}|${name}`;
+          if (borrowed.has(memo)) return borrowed.get(memo) ?? null;
+          let result: AnimationClip | null = null;
+          for (const [otherId, other] of loaded) {
+            const src = otherId === id ? undefined : other.clips.find((c) => c.name === name);
+            if (!src) continue;
+            const kept = retargetTracks(src.tracks.map((t) => t.name), own.nodes);
+            if (kept.length < MIN_BORROWED_TRACKS) continue;
+            const tracks = kept.map((k) => { const t = src.tracks[k.index].clone(); t.name = k.name; return t; });
+            result = new T.AnimationClip(name, src.duration, tracks);
+            break;
+          }
+          borrowed.set(memo, result);
+          return result;
+        };
 
         const fit = () => {
           const size = stageSize(heights);
@@ -137,7 +176,7 @@ export default function PeopleStudio() {
         const clear = () => {
           for (const s of stands) {
             s.mixer.stopAllAction();
-            s.mixer.uncacheRoot(s.holder.children[0]);
+            s.mixer.uncacheRoot(s.model);
             stage.remove(s.holder);
           }
           stands = [];
@@ -146,31 +185,30 @@ export default function PeopleStudio() {
         const play = (s: Stand, index: number) => {
           s.mixer.stopAllAction();
           if (!current) return;
-          const a = s.actions.get(current);
-          if (!a) return;
+          const c = clipFor(s.id, current);
+          if (!c) return;
+          const a: AnimationAction = s.mixer.clipAction(c);
           a.reset().play();
-          a.time = clipPhase(index, a.getClip().duration);
+          a.time = clipPhase(index, c.duration);
         };
 
         const api: Api = {
           setPeople(ids) {
-            const chosen = PRESETS.filter((p) => ids.includes(p.id));
+            const chosen = [...items.values()].filter((p) => ids.includes(p.id) && loaded.has(p.id));
             if (!chosen.length) return;
             clear();
             heights = chosen.map((p) => p.height);
             const xs = lineupPositions(chosen.length);
             chosen.forEach((p, i) => {
-              const model: Object3D = clone(base);
-              model.position.set(-baseCentre.x, -baseBox.min.y, -baseCentre.z);
+              const l = loaded.get(p.id) as Loaded;
+              const model: Object3D = clone(l.base);
+              model.position.set(-l.centre.x, -l.box.min.y, -l.centre.z);
               const holder = new T.Group();
               holder.add(model);
-              holder.scale.setScalar(heightScale(baseSize.y, p.height));
+              holder.scale.setScalar(heightScale(l.size.y, p.height));
               holder.position.x = xs[i];
               stage.add(holder);
-              const mixer = new T.AnimationMixer(model);
-              const actions = new Map<string, AnimationAction>();
-              animations.forEach((c, n) => actions.set(c.name || `clip_${n + 1}`, mixer.clipAction(c)));
-              const s: Stand = { holder, mixer, actions };
+              const s: Stand = { id: p.id, holder, model, mixer: new T.AnimationMixer(model) };
               stands.push(s);
               play(s, i);
             });
@@ -182,8 +220,35 @@ export default function PeopleStudio() {
           },
           setPaused(p) { isPaused = p; },
           setView(v) { currentView = v; fit(); },
+          listClips: clipNames,
+          async importModel(fileName, bytes) {
+            if (!isRealPerson(bytes)) throw new Error("NOT A PERSON: the file needs a skeleton and must not be a placeholder made by three.js");
+            const l = prepare(await parse(bytes));
+            const { id, label } = castFromFile(fileName, [...items.keys()]);
+            const item: Item = { id, label, height: IMPORT_HEIGHT };
+            items.set(id, item);
+            loaded.set(id, l);
+            return item;
+          },
         };
         apiRef.current = api;
+
+        // Built-in people: load each file; one that is missing or not a rigged person is reported, never faked.
+        for (const c of CAST) {
+          try {
+            const res = await fetch(c.file);
+            const bytes = res.ok ? await res.arrayBuffer() : null; // a dev server answers a missing file with HTML
+            if (disposed) return;
+            if (!bytes || !isRealPerson(bytes)) throw new Error("missing");
+            loaded.set(c.id, prepare(await parse(bytes)));
+            setStatus((s) => ({ ...s, [c.id]: "ready" }));
+          } catch (e) {
+            if (disposed) return;
+            setStatus((s) => ({ ...s, [c.id]: "missing" }));
+            if (c.id === DEFAULT_SELECTION[0]) setErr(`NOT FOUND: public${c.file} (a rigged person .glb is needed) ${msg(e) === "missing" ? "" : msg(e)}`.trim());
+          }
+        }
+        if (!loaded.size) return;
 
         observer = new ResizeObserver(resize);
         observer.observe(host);
@@ -204,15 +269,15 @@ export default function PeopleStudio() {
         dispose = () => {
           clear();
           controls.dispose();
-          base.traverse((o) => {
+          loaded.forEach((l) => l.base.traverse((o) => {
             const m = o as Mesh;
             if (!m.isMesh) return;
             m.geometry.dispose();
             (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
-          });
+          }));
         };
 
-        const names = animations.map((c, n) => c.name || `clip_${n + 1}`);
+        const names = clipNames();
         setClips(names);
         setClip(pickDefaultClip(names));
         setReady(true);
@@ -235,17 +300,42 @@ export default function PeopleStudio() {
   useEffect(() => { if (apiRef.current) apiRef.current.setPaused(paused); }, [ready, paused]);
   useEffect(() => { if (apiRef.current) apiRef.current.setView(view); }, [ready, view]);
 
+  const onImport = async (file: File | undefined) => {
+    if (!file || !apiRef.current) return;
+    setErr("");
+    try {
+      const item = await apiRef.current.importModel(file.name, await file.arrayBuffer());
+      setCast((c) => [...c, item]);
+      const names = apiRef.current.listClips();
+      setClips(names);
+      setClip((c) => c ?? pickDefaultClip(names));
+      setStatus((s) => ({ ...s, [item.id]: "ready" }));
+      setSelected((s) => [...s, item.id]);
+    } catch (e) { setErr(msg(e)); }
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const missing = CAST.filter((c) => status[c.id] === "missing");
+  const order = cast.map((c) => c.id);
+
   return (
     <div style={{ padding: 8 }}>
       <b><TabIcon name="video" /> ស្ទូឌីយោមនុស្ស · People Studio</b>
 
       <div className="filters wrap">
-        {PRESETS.map((p) => (
-          <button type="button" key={p.id} className={cls(selected.includes(p.id))} aria-pressed={selected.includes(p.id)}
-            onClick={() => setSelected((s) => togglePreset(s, p.id))}>
-            <TabIcon name="people" size={14} /> {p.label} · {Math.round(p.height * 100)} cm
-          </button>
-        ))}
+        {cast.map((p) => {
+          const ok = status[p.id] === "ready";
+          return (
+            <button type="button" key={p.id} className={cls(ok && selected.includes(p.id))} aria-pressed={ok && selected.includes(p.id)}
+              disabled={!ok} onClick={() => setSelected((s) => toggleId(s, p.id, order))}>
+              <TabIcon name="people" size={14} /> {p.label} · {Math.round(p.height * 100)} cm
+            </button>
+          );
+        })}
+        <button type="button" className="filter" disabled={!ready} onClick={() => fileRef.current && fileRef.current.click()}>
+          <TabIcon name="import" size={14} /> នាំចូល .glb · Import
+        </button>
+        <input ref={fileRef} type="file" accept=".glb,model/gltf-binary" style={{ display: "none" }} onChange={(e) => { void onImport(e.target.files?.[0]); }} />
       </div>
 
       <div style={{ position: "relative", width: "100%", height: "60vh", minHeight: 320, borderRadius: 10, overflow: "hidden", background: "#05070c" }}>
@@ -253,13 +343,18 @@ export default function PeopleStudio() {
       </div>
       <div style={{ marginTop: 6, fontSize: 13, opacity: 0.85 }}>
         {ready
-          ? <><TabIcon name="check" size={16} /> ម៉ូដែល .glb ពិត · Real .glb model · {selected.length} · {clips.length} clip</>
+          ? <><TabIcon name="check" size={16} /> ម៉ូដែល .glb ពិត · Real .glb models · {selected.length} · {clips.length} clip</>
           : !err && "កំពុងផ្ទុក · Loading…"}
       </div>
+      {ready && missing.map((c) => (
+        <div key={c.id} style={{ marginTop: 4, fontSize: 13, opacity: 0.85 }}>
+          <TabIcon name="warn" size={14} /> {c.label}: NOT FOUND public{c.file} — ដាក់ម៉ូដែល .glb ដែលមាន skeleton ឬចុច នាំចូល · put a rigged .glb there or use Import
+        </div>
+      ))}
       {err && <div style={{ color: "#ff8a8a", marginTop: 6 }}><TabIcon name="warn" size={16} /> {err}</div>}
 
       <div style={box}>
-        <div><TabIcon name="motion" size={18} /> ចលនា · Motion</div>
+        <div><TabIcon name="motion" size={18} /> ចលនា · Motion (ម៉ូដែលដែលគ្មាន clip ខ្លួនឯង ខ្ចីការរាំពីម្នាក់ទៀត · a person without its own clip borrows the dance)</div>
         <div className="filters wrap">
           {clips.map((c) => (
             <button type="button" key={c} className={cls(clip === c)} aria-pressed={clip === c} onClick={() => setClip(c)}>
@@ -270,7 +365,7 @@ export default function PeopleStudio() {
             <TabIcon name="stop" size={14} /> {paused ? "បន្ត · Resume" : "ផ្អាក · Pause"}
           </button>
         </div>
-        {ready && clips.length === 0 && <div style={{ opacity: 0.75, fontSize: 13 }}>ម៉ូដែលនេះគ្មាន Animation · This model has no animation clips.</div>}
+        {ready && clips.length === 0 && <div style={{ opacity: 0.75, fontSize: 13 }}>ម៉ូដែលនេះគ្មាន Animation · No model has animation clips.</div>}
       </div>
 
       <div style={box}>

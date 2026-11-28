@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
-  PRESETS, DEFAULT_SELECTION, STUDIO_MODEL, heightScale, lineupPositions, togglePreset,
-  stageSize, fitStageDistance, clipPhase, pickDefaultClip,
+  CAST, DEFAULT_SELECTION, MIN_BORROWED_TRACKS, heightScale, lineupPositions, toggleId, stageSize,
+  fitStageDistance, clipPhase, pickDefaultClip, castFromFile, nodeOfTrack, retargetTracks,
 } from "../src/vehicles3d/peopleStudio.mjs";
 import { isGlb } from "../src/vehicles3d/modelTools.mjs";
 
@@ -19,35 +19,31 @@ test("heightScale gives the factor and refuses bad sizes", () => {
 test("lineupPositions are centred and evenly spaced", () => {
   assert.deepEqual(lineupPositions(0), []);
   assert.deepEqual(lineupPositions(1), [0]);
-  const xs = lineupPositions(4, 1);
-  assert.deepEqual(xs, [-1.5, -0.5, 0.5, 1.5]);
+  assert.deepEqual(lineupPositions(4, 1), [-1.5, -0.5, 0.5, 1.5]);
   assert.throws(() => lineupPositions(2, 0));
 });
 
-test("togglePreset keeps order, adds and removes, never empties the stage", () => {
-  assert.deepEqual(togglePreset(["woman"], "man"), ["woman", "man"]);
-  assert.deepEqual(togglePreset(["man"], "small_adult"), ["small_adult", "man"]);
-  assert.deepEqual(togglePreset(["woman", "man"], "woman"), ["man"]);
-  assert.deepEqual(togglePreset(["woman"], "woman"), ["woman"]);
-  assert.throws(() => togglePreset(["woman"], "robot"));
+test("the cast: different files, unique ids, the default exists", () => {
+  assert.equal(new Set(CAST.map((p) => p.id)).size, CAST.length);
+  assert.equal(new Set(CAST.map((p) => p.file)).size, CAST.length, "one person per model file, no clones");
+  for (const id of DEFAULT_SELECTION) assert.ok(CAST.some((p) => p.id === id));
+  assert.equal(CAST.find((p) => p.id === "woman").height, 1.67);
 });
 
-test("presets: unique ids, rising heights, the default exists", () => {
-  assert.equal(new Set(PRESETS.map((p) => p.id)).size, PRESETS.length);
-  const hs = PRESETS.map((p) => p.height);
-  assert.deepEqual([...hs].sort((a, b) => a - b), hs);
-  for (const id of DEFAULT_SELECTION) assert.ok(PRESETS.some((p) => p.id === id));
-  assert.equal(PRESETS.find((p) => p.id === "woman").height, 1.67);
+test("toggleId keeps order, adds and removes, never empties the stage", () => {
+  const order = ["woman", "man", "extra"];
+  assert.deepEqual(toggleId(["woman"], "man", order), ["woman", "man"]);
+  assert.deepEqual(toggleId(["extra"], "woman", order), ["woman", "extra"]);
+  assert.deepEqual(toggleId(["woman", "man"], "woman", order), ["man"]);
+  assert.deepEqual(toggleId(["woman"], "woman", order), ["woman"]);
+  assert.throws(() => toggleId(["woman"], "robot", order));
 });
 
 test("stage fits: a wide row on a narrow screen is decided by its width", () => {
   const one = stageSize([1.67]);
-  const row = stageSize(PRESETS.map((p) => p.height));
+  const row = stageSize([1.5, 1.67, 1.78, 2.05]);
   assert.ok(row.halfWidth > one.halfWidth && row.height === 2.05);
-  const wide = fitStageDistance(row, 35, 0.45);
-  const tall = fitStageDistance(row, 35, 2);
-  assert.ok(wide > tall);
-  assert.ok(fitStageDistance(one, 35, 1) > 0);
+  assert.ok(fitStageDistance(row, 35, 0.45) > fitStageDistance(row, 35, 2));
   assert.throws(() => stageSize([]));
   assert.throws(() => fitStageDistance(one, 180, 1));
   assert.throws(() => fitStageDistance(one, 35, 0));
@@ -67,12 +63,30 @@ test("pickDefaultClip prefers a dance clip", () => {
   assert.equal(pickDefaultClip(undefined), null);
 });
 
-test("the bundled model is a real GLB with the clips the studio shows", () => {
-  const file = new URL("../public" + STUDIO_MODEL, import.meta.url);
-  const buf = fs.readFileSync(file);
+test("castFromFile makes a safe unique id and keeps the file name as the label", () => {
+  assert.deepEqual(castFromFile("C:\\x\\My Man (1).glb"), { id: "my-man-1", label: "My Man (1)" });
+  assert.equal(castFromFile("man.glb", ["man"]).id, "man-2");
+  assert.equal(castFromFile("man.glb", ["man", "man-2"]).id, "man-3");
+  assert.equal(castFromFile("").id, "person");
+  assert.equal(castFromFile("ខ្មែរ.glb").id, "person");
+});
+
+test("retargetTracks matches bones with or without the mixamorig prefix, rotations only", () => {
+  assert.deepEqual(nodeOfTrack("mixamorigHips.quaternion"), { node: "mixamorigHips", prop: "quaternion" });
+  const tracks = ["mixamorigHips.position", "mixamorigHips.quaternion", "mixamorigLeftArm.quaternion", "mixamorigLeftArm.scale", "Glasses.quaternion"];
+  assert.deepEqual(retargetTracks(tracks, ["Hips", "LeftArm", "Head"]), [
+    { index: 1, name: "Hips.quaternion" },
+    { index: 2, name: "LeftArm.quaternion" },
+  ]);
+  assert.deepEqual(retargetTracks(tracks, ["mixamorig:Hips"]), [{ index: 1, name: "mixamorig:Hips.quaternion" }]);
+  assert.deepEqual(retargetTracks([], ["Hips"]), []);
+  assert.ok(MIN_BORROWED_TRACKS > 0);
+});
+
+test("the bundled woman model is a real GLB with the clips the studio shows", () => {
+  const buf = fs.readFileSync(new URL("../public" + CAST[0].file, import.meta.url));
   assert.ok(isGlb(new Uint8Array(buf)), "not a GLB");
-  const jsonLen = buf.readUInt32LE(12);
-  const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString("utf8"));
+  const json = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString("utf8"));
   const names = json.animations.map((a) => a.name);
   assert.ok(names.includes("SambaDance"), "SambaDance clip missing");
   assert.equal(pickDefaultClip(names), "SambaDance");
@@ -86,5 +100,6 @@ test("the studio is a tab of KHOEM-AI 3D and follows the 3D tab rules", () => {
   assert.ok(!/\p{Extended_Pictographic}/u.test(s), "emoji in PeopleStudio");
   assert.ok(!s.includes("#4f7cff"), "hard-coded blue in PeopleStudio");
   assert.ok(s.includes("NOT FOUND"), "a missing model must be reported, not replaced");
+  assert.ok(s.includes("isRealPerson"), "only rigged people are accepted");
   assert.ok(s.includes("dispose"), "GPU resources are released");
 });

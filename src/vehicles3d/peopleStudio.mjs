@@ -1,18 +1,15 @@
 // Pure helpers for the People Studio (no three.js here, so they can be tested without WebGL).
 
-export const STUDIO_MODEL = '/characters/fashion-model.glb';
-
-// One rigged model, shown at several body heights (metres). The "woman" height matches the 1.67 m shown by the
-// original viewer; the other heights are the studio's own presets.
-export const PRESETS = [
-  { id: 'small_adult', label: 'តូច · Small adult', height: 1.5 },
-  { id: 'woman', label: 'ស្រី · Woman', height: 1.67 },
-  { id: 'man', label: 'ប្រុស · Man', height: 1.78 },
-  { id: 'tall', label: 'ខ្ពស់ · Tall', height: 1.9 },
-  { id: 'very_tall', label: 'ខ្ពស់ណាស់ · Very tall', height: 2.05 },
+// Built-in cast: every person is a different model file. A person whose file is missing is reported, not faked.
+export const CAST = [
+  { id: 'woman', label: 'ស្រី · Woman', file: '/characters/fashion-model.glb', height: 1.67 },
+  { id: 'man', label: 'ប្រុស · Man', file: '/characters/man.glb', height: 1.78 },
 ];
-
+export const IMPORT_HEIGHT = 1.75;
 export const DEFAULT_SELECTION = ['woman'];
+
+// A clip borrowed from another person needs at least this many matching bones to look like a dance.
+export const MIN_BORROWED_TRACKS = 20;
 
 const positive = (n, what) => {
   const v = Number(n);
@@ -30,13 +27,13 @@ export function lineupPositions(count, spacing = 1.1) {
   return Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * s);
 }
 
-// Adds or removes a preset. Keeps the preset order and never leaves the stage empty.
-export function togglePreset(selected, id) {
-  if (!PRESETS.some((p) => p.id === id)) throw new Error(`unknown preset: ${id}`);
+// Adds or removes an id. Keeps the order of `order` and never leaves the stage empty.
+export function toggleId(selected, id, order) {
+  if (!order.includes(id)) throw new Error(`unknown person: ${id}`);
   const has = selected.includes(id);
   if (has && selected.length === 1) return [...selected];
   const next = has ? selected.filter((x) => x !== id) : [...selected, id];
-  return PRESETS.map((p) => p.id).filter((x) => next.includes(x));
+  return order.filter((x) => next.includes(x));
 }
 
 // Size of the stage: half width and height of the row for the given heights.
@@ -68,4 +65,41 @@ export function clipPhase(index, duration) {
 export function pickDefaultClip(names) {
   const list = (names || []).filter((n) => typeof n === 'string' && n);
   return list.find((n) => /dance|samba/i.test(n)) || list[0] || null;
+}
+
+// Id and label for a model the user imports, unique among `taken`.
+export function castFromFile(fileName, taken = []) {
+  const base = String(fileName || '').replace(/^.*[\\/]/, '').replace(/\.(glb|gltf)$/i, '').trim() || 'person';
+  const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'person';
+  let id = slug;
+  for (let n = 2; taken.includes(id); n++) id = `${slug}-${n}`;
+  return { id, label: base };
+}
+
+// ---- Borrowing a dance from another person with the same kind of skeleton ----
+// A clip is a list of tracks named "<bone>.<property>". Bones are matched by name without a "mixamorig" prefix
+// (so "mixamorigHips" and "Hips" are the same bone). Only rotations are borrowed: moving the hips or scaling a
+// bone depends on the size of the model, so the person dances on the spot.
+export const nodeOfTrack = (trackName) => {
+  const i = String(trackName).lastIndexOf('.');
+  return i < 0 ? { node: String(trackName), prop: '' } : { node: trackName.slice(0, i), prop: trackName.slice(i + 1) };
+};
+
+const boneKey = (name) => String(name).replace(/^mixamorig:?/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+// -> [{ index, name }]: the tracks of the source clip that fit the target's bones, with the target's bone names.
+export function retargetTracks(trackNames, targetNodeNames) {
+  const byKey = new Map();
+  for (const n of targetNodeNames) {
+    const k = boneKey(n);
+    if (k && !byKey.has(k)) byKey.set(k, n);
+  }
+  const out = [];
+  trackNames.forEach((t, index) => {
+    const { node, prop } = nodeOfTrack(t);
+    if (prop !== 'quaternion') return;
+    const target = byKey.get(boneKey(node));
+    if (target) out.push({ index, name: `${target}.${prop}` });
+  });
+  return out;
 }
