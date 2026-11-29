@@ -444,7 +444,7 @@ let out = "public/models/animals";
 const oi = args.indexOf("--out");
 if (oi >= 0) { out = args[oi + 1]; args.splice(oi, 2); }
 // tiger and cow are now hand-built by scripts/gen (smooth single skin); build them only when asked by name
-const HAND_BUILT = new Set(["tiger", "cow"]);
+const HAND_BUILT = new Set(["tiger", "cow", "dog"]);
 const wanted = args.length ? args : Object.keys(MAKERS).filter((id) => !HAND_BUILT.has(id));
 for (const id of wanted) if (!MAKERS[id]) { console.error(`unknown animal "${id}" (allowed: ${Object.keys(MAKERS).join(", ")})`); process.exit(1); }
 fs.mkdirSync(out, { recursive: true });
