@@ -194,3 +194,49 @@ test("TRELLIS without @gradio/client installed says what to install", async () =
     else assert.ok([502, 503].includes(r.status), "the package is installed here, so the Space itself failed");
   } finally { await s.close(); }
 });
+
+test("TRELLIS.2 (the default Space): the five calls, in order, with the arguments the Space expects", async () => {
+  const model = buildMockCar();
+  const files = await listen((req, res) => { res.writeHead(200); res.end(model); });
+  const calls = [];
+  const clientFactory = async () => ({
+    handleFile: (b) => ({ handled: b instanceof Blob }),
+    client: {
+      async predict(endpoint, args) {
+        calls.push({ endpoint, args });
+        if (endpoint === "/preprocess_image") return { data: [{ url: "pre.png" }] };
+        if (endpoint === "/get_seed") return { data: [1234] };
+        if (endpoint === "/extract_glb") return { data: [null, { path: "/tmp/m.glb", url: `${files.url}/m.glb` }] };
+        return { data: [] };
+      },
+    },
+  });
+  const provider = trellisProvider({ clientFactory, extraHosts: [new URL(files.url).host], resolution: "1024" });
+  const s = await listen(createHandler({ provider }));
+  try {
+    assert.equal((await upload(s.url, PNG)).status, 200);
+    assert.deepEqual(calls.map((c) => c.endpoint), ["/start_session", "/preprocess_image", "/get_seed", "/image_to_3d", "/extract_glb"]);
+    const gen = calls[3].args;
+    assert.equal(gen.length, 15);
+    assert.deepEqual(gen.slice(0, 3), [{ url: "pre.png" }, 1234, "1024"]);
+    assert.deepEqual(calls[4].args, [300000, 2048]);
+  } finally { await s.close(); await files.close(); }
+});
+
+test("a broken or missing Space is explained before any work starts", async () => {
+  const stageFetch = (stage, status = 200) => async () => ({ ok: status === 200, status, json: async () => ({ runtime: { stage } }) });
+  let connected = false;
+  const factory = async () => { connected = true; throw new Error("should not connect"); };
+  const run = async (fetchImpl) => {
+    const s = await listen(createHandler({ provider: trellisProvider({ clientFactory: factory, fetchImpl, checkStatus: true, space: "microsoft/TRELLIS" }) }));
+    try { const r = await upload(s.url, PNG); return { status: r.status, error: (await r.json()).error }; } finally { await s.close(); }
+  };
+  const broken = await run(stageFetch("CONFIG_ERROR"));
+  assert.equal(broken.status, 503); assert.match(broken.error, /CONFIG_ERROR/); assert.match(broken.error, /HF_SPACE/);
+  const gone = await run(stageFetch("", 404));
+  assert.equal(gone.status, 503); assert.match(gone.error, /does not exist/);
+  assert.equal(connected, false, "no connection attempt for a broken Space");
+  const offline = await run(async () => { throw new Error("offline"); });   // cannot find out: we just try
+  assert.equal(offline.status, 503); assert.match(offline.error, /sleeping or broken/);
+  assert.equal(connected, true);
+});

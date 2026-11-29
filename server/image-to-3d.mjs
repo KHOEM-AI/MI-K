@@ -1,13 +1,13 @@
 // Backend for the "2D image -> 3D -> GLB" button (src/vehicles3d/ImageTo3D.tsx).
 //
 //   node server/image-to-3d.mjs                      mock provider: a labelled TEST model, no AI
-//   I23D_PROVIDER=trellis node server/image-to-3d.mjs    real AI via a TRELLIS Hugging Face Space (npm i @gradio/client)
+//   I23D_PROVIDER=trellis node server/image-to-3d.mjs    real AI via the TRELLIS.2 Hugging Face Space (npm i @gradio/client)
 //
 // POST /api/image-to-3d   multipart/form-data, field "image" (PNG, JPEG or WebP, up to 10 MB)
 //   200  the .glb (model/gltf-binary) with the headers X-Provider, X-Test-Data and X-Model-Size
 //   4xx/5xx  JSON { "error": "..." }
 //
-// Environment: PORT (8787), HOST (127.0.0.1), I23D_PROVIDER (mock | trellis), HF_SPACE (JeffreyXiang/TRELLIS),
+// Environment: PORT (8788), HOST (127.0.0.1), I23D_PROVIDER (mock | trellis), HF_SPACE (microsoft/TRELLIS.2), I23D_RESOLUTION (512 | 1024 | 1536, default 512),
 //   HF_TOKEN (optional, stays on the server), I23D_LONGEST_M (scale the longest side, e.g. 4.8 for a car),
 //   I23D_SAVE_DIR (default exports/image-to-3d, "off" to disable), I23D_TIMEOUT_S (420).
 import http from "node:http";
@@ -51,12 +51,30 @@ export const mockProvider = () => ({
   async run() { return buildMockCar(); },
 });
 
+/** Space states in which nothing can work: say so clearly instead of a cryptic 503. */
+const BROKEN_STAGES = ["CONFIG_ERROR", "RUNTIME_ERROR", "BUILD_ERROR", "NO_APP_FILE", "DELETING", "PAUSED"];
+
+/** Asks Hugging Face what state a Space is in. Returns the stage text, or null when it cannot be found out (then we just try). */
+export async function spaceStage(space, fetchImpl = fetch, signal) {
+  try {
+    const res = await fetchImpl(`https://huggingface.co/api/spaces/${space}`, { signal: signal ?? AbortSignal.timeout(15000) });
+    if (res.status === 404) return "NOT_FOUND";
+    if (!res.ok) return null;
+    return (await res.json())?.runtime?.stage ?? null;
+  } catch { return null; }
+}
+
 /**
- * Real AI: the TRELLIS Space (https://huggingface.co/spaces/JeffreyXiang/TRELLIS). The free Space queues, sleeps and
- * sometimes breaks: when it fails you get a clear error, never a fake model.
+ * Real AI: a TRELLIS Space on Hugging Face (default microsoft/TRELLIS.2). The free Space queues, sleeps and sometimes
+ * breaks: when it fails you get a clear error, never a fake model.
+ *  api "v2" = TRELLIS.2 endpoints (start_session, preprocess_image, get_seed, image_to_3d, extract_glb);
+ *  api "v1" = the first TRELLIS. Chosen from the Space name unless given.
  * `clientFactory(space, token)` -> { client, handleFile } is injectable for tests; the default uses @gradio/client.
  */
-export function trellisProvider({ space = "JeffreyXiang/TRELLIS", token, clientFactory, fetchImpl = fetch, extraHosts = [] } = {}) {
+export function trellisProvider({
+  space = "microsoft/TRELLIS.2", token, clientFactory, fetchImpl = fetch, extraHosts = [],
+  api = /TRELLIS\.2/i.test(space) ? "v2" : "v1", resolution = "512", checkStatus = !clientFactory,
+} = {}) {
   const connect = clientFactory ?? (async (id, hf_token) => {
     let lib;
     try { lib = await import("@gradio/client"); }
@@ -67,6 +85,11 @@ export function trellisProvider({ space = "JeffreyXiang/TRELLIS", token, clientF
     name: "trellis",
     testData: false,
     async run(image, { signal } = {}) {
+      if (checkStatus) {
+        const stage = await spaceStage(space, fetchImpl);
+        if (stage === "NOT_FOUND") throw new HttpError(503, `The Space "${space}" does not exist (it may have been renamed or removed). Set HF_SPACE to another one.`);
+        if (stage && BROKEN_STAGES.includes(stage)) throw new HttpError(503, `The Space "${space}" is in the state ${stage}, so it cannot run. It is broken on Hugging Face's side. Set HF_SPACE to another Space.`);
+      }
       let session;
       try { session = await connect(space, token); }
       catch (e) {
@@ -82,12 +105,23 @@ export function trellisProvider({ space = "JeffreyXiang/TRELLIS", token, clientF
       const blob = new Blob([image.bytes], { type: image.mime });
       await call("/start_session", {});
       const pre = await call("/preprocess_image", { image: handleFile(blob) });
-      await call("/image_to_3d", {
-        image: pre?.[0] ?? handleFile(blob), multiimages: [], seed: 0,
-        ss_guidance_strength: 7.5, ss_sampling_steps: 12, slat_guidance_strength: 3, slat_sampling_steps: 12, multiimage_algo: "stochastic",
-      });
-      const out = await call("/extract_glb", { mesh_simplify: 0.95, texture_size: 1024 });
-      const file = out?.find((d) => d && typeof d === "object" && /\.glb(\?|$)/i.test(d.path ?? d.url ?? "")) ?? out?.[1];
+      const picture = pre?.[0] ?? handleFile(blob);
+      let out;
+      if (api === "v2") {
+        const seed = (await call("/get_seed", [true, 0]))?.[0] ?? 0;
+        await call("/image_to_3d", [picture, seed, String(resolution),
+          7.5, 0.7, 12, 5.0,        // sparse structure: guidance, rescale, steps, rescale_t
+          7.5, 0.5, 12, 3.0,        // shape latent
+          1.0, 0.0, 12, 3.0]);      // texture latent
+        out = await call("/extract_glb", [300000, 2048]);   // mesh faces, texture size
+      } else {
+        await call("/image_to_3d", {
+          image: picture, multiimages: [], seed: 0,
+          ss_guidance_strength: 7.5, ss_sampling_steps: 12, slat_guidance_strength: 3, slat_sampling_steps: 12, multiimage_algo: "stochastic",
+        });
+        out = await call("/extract_glb", { mesh_simplify: 0.95, texture_size: 1024 });
+      }
+      const file = out?.find((d) => d && typeof d === "object" && /\.glb(\?|$)/i.test(d.path ?? d.url ?? "")) ?? out?.[1] ?? out?.[0];
       const url = file?.url ?? (file?.path && session.client.config?.root ? `${session.client.config.root}/file=${file.path}` : null);
       if (!url) throw new HttpError(502, `${space} did not return a model file`);
       if (!isAllowedModelUrl(url, extraHosts)) throw new HttpError(502, "The Space returned a model link from an unexpected host");
@@ -187,14 +221,14 @@ export function createHandler({ provider, longest, saveDir = null, timeoutMs = 4
 /* ---------------- start from the command line ---------------- */
 function main() {
   const env = process.env, name = env.I23D_PROVIDER ?? "mock";
-  const provider = name === "trellis" ? trellisProvider({ space: env.HF_SPACE || undefined, token: env.HF_TOKEN }) : mockProvider();
+  const provider = name === "trellis" ? trellisProvider({ space: env.HF_SPACE || undefined, token: env.HF_TOKEN, resolution: env.I23D_RESOLUTION || "512" }) : mockProvider();
   if (!["mock", "trellis"].includes(name)) throw new Error(`I23D_PROVIDER must be mock or trellis, not "${name}"`);
   const save = env.I23D_SAVE_DIR ?? "exports/image-to-3d";
   const handler = createHandler({
     provider, longest: env.I23D_LONGEST_M ? Number(env.I23D_LONGEST_M) : undefined,
     saveDir: save === "off" ? null : resolve(save), timeoutMs: Number(env.I23D_TIMEOUT_S ?? 420) * 1000, secrets: [env.HF_TOKEN],
   });
-  const port = Number(env.PORT ?? 8787), host = env.HOST ?? "127.0.0.1";
+  const port = Number(env.PORT ?? 8788), host = env.HOST ?? "127.0.0.1";
   http.createServer(handler).listen(port, host, () => {
     console.log(`image-to-3d on http://${host}:${port}/api/image-to-3d   provider: ${provider.name}`);
     if (provider.testData) console.log("NOTE: the mock provider returns a TEST placeholder car, not a model of your picture.");

@@ -4,15 +4,15 @@
 
 ## ចាប់ផ្ដើម (សាកល្បងមុន ដោយគ្មាន AI)
 ```bash
-npm run i23d:server            # port 8787, provider = mock
+npm run i23d:server            # port 8788, provider = mock
 ```
 **mock** ត្រឡប់ឡានប្រអប់សាកល្បង ដែលសម្គាល់ថា `TEST_PLACEHOLDER_NOT_AI` មិនមែនបង្កើតពីរូបភាពទេ។ UI បង្ហាញការព្រមានពណ៌លឿង។
 
 ភ្ជាប់ Vite ទៅ server៖ បើក `nano vite.config.ts` ហើយក្នុង `server.proxy` បន្ថែម
 ```ts
-"/api/image-to-3d": "http://127.0.0.1:8787",
+"/api/image-to-3d": "http://127.0.0.1:8788",
 ```
-រួច restart `npm run dev`។ (ឬផ្ដល់ `endpoint="http://127.0.0.1:8787/api/image-to-3d"` ដល់ component)
+រួច restart `npm run dev`។ (ឬផ្ដល់ `endpoint="http://127.0.0.1:8788/api/image-to-3d"` ដល់ component)
 
 ## AI ពិត (TRELLIS លើ Hugging Face Space)
 ```bash

@@ -51,6 +51,63 @@ const cyl = (...a: ConstructorParameters<typeof THREE.CylinderGeometry>) => shar
 const box = (...a: ConstructorParameters<typeof THREE.BoxGeometry>) => shared("box", a, () => new THREE.BoxGeometry(...a));
 const capsule = (...a: ConstructorParameters<typeof THREE.CapsuleGeometry>) => shared("cap", a, () => new THREE.CapsuleGeometry(...a));
 const sph = (...a: ConstructorParameters<typeof THREE.SphereGeometry>) => shared("sph", a, () => new THREE.SphereGeometry(...a));
+
+/**
+ * KHOEM-AI custom human head.
+ * Parametric mesh authored in code: tapered jaw, cheek and forehead.
+ * Front of the face points toward +Z.
+ */
+function makeHumanHeadGeometry(): THREE.BufferGeometry {
+  const radial = 40;
+  const vertical = 28;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let j = 0; j <= vertical; j++) {
+    const v = -1 + (2 * j) / vertical;
+    const ring = Math.sqrt(Math.max(0, 1 - v * v));
+
+    const jawBlend = THREE.MathUtils.clamp((v + 0.95) / 0.72, 0, 1);
+    const jawSmooth = jawBlend * jawBlend * (3 - 2 * jawBlend);
+    const width = 0.68 + 0.32 * jawSmooth;
+    const depth = 0.86 + 0.14 * Math.min(1, jawSmooth);
+
+    for (let i = 0; i <= radial; i++) {
+      const a = (i / radial) * Math.PI * 2;
+      const x = 0.095 * ring * width * Math.cos(a);
+      const y = 0.12 * v;
+      const z = 0.103 * ring * depth * Math.sin(a);
+
+      positions.push(x, y, z);
+    }
+  }
+
+  for (let j = 0; j < vertical; j++) {
+    for (let i = 0; i < radial; i++) {
+      const a = j * (radial + 1) + i;
+      const b = a + radial + 1;
+      const d = a + 1;
+      const c = b + 1;
+
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(positions, 3)
+  );
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+
+  return geometry;
+}
+
+const humanHeadGeo = () =>
+  shared("human-head", [], makeHumanHeadGeometry);
+
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
 function sharedMat(c: THREE.ColorRepresentation, rough: number, side: THREE.Side): THREE.MeshStandardMaterial {
   const key = `${new THREE.Color(c).getHexString()}|${rough}|${side}`;
@@ -150,8 +207,7 @@ export function createHumanFigure(o: HumanOpts = {}): THREE.Group {
 
   // head
   const head = joint(torso, 0, 0.72);
-  ball(head, 0.095, 0.118, 0.105, skin);
-  ball(head, 0.078, 0.075, 0.088, skin, 0, -0.055, 0.016);
+  add(head, humanHeadGeo(), skin);
   for (const s of [-1, 1]) {
     if (lite) { ball(head, 0.011, 0.011, 0.008, dark, s * 0.038, 0.018, 0.097); continue; }
     ball(head, 0.012, 0.026, 0.018, skin, s * 0.097, -0.005, 0);

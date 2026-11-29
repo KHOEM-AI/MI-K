@@ -7,58 +7,117 @@ import * as THREE from 'three';
 const VERTEX = `
   uniform float uTime;
   varying float vHeight;
-  varying vec2 vUv;
+  varying vec2 vP;
+  varying vec3 vWorld;
+  varying float vDist;
 
   void main() {
-    vUv = uv;
     vec3 p = position;
+    vP = position.xy;
 
-    // Three overlapping waves — smooth, no high frequency noise
+    // Only LONG swells move the mesh (wavelength 110+ units, many grid cells each), so the
+    // surface is never sampled too coarsely. The small ripples are made per pixel below.
     float h = 0.0;
-    h += sin(p.x * 0.10 + uTime * 0.8) * 0.55;
-    h += sin(p.y * 0.14 + uTime * 1.1) * 0.35;
-    h += sin((p.x + p.y) * 0.07 + uTime * 0.5) * 0.60;
-
+    h += sin(dot(p.xy, vec2(0.80, 0.60)) * 0.045 + uTime * 0.55) * 0.55;
+    h += sin(dot(p.xy, vec2(-0.50, 0.866)) * 0.030 + uTime * 0.40) * 0.45;
+    h += sin(dot(p.xy, vec2(0.95, -0.31)) * 0.057 + uTime * 0.75) * 0.25;
     p.z += h;
     vHeight = h;
 
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    vec4 wp = modelMatrix * vec4(p, 1.0);
+    vWorld = wp.xyz;
+    vec4 mv = viewMatrix * wp;
+    vDist = length(mv.xyz);
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
 const FRAGMENT = `
+  uniform float uTime;
   uniform vec3 uColorDeep;
   uniform vec3 uColorShallow;
   uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uHorizon;
+  uniform vec3 uZenith;
+  uniform float uFogNear;
+  uniform float uFogFar;
   varying float vHeight;
-  varying vec2 vUv;
+  varying vec2 vP;
+  varying vec3 vWorld;
+  varying float vDist;
+
+  // Slope of five crossing ripples, computed analytically for every pixel: the normal is smooth
+  // however coarse the mesh is (this is what removes the faceted, triangular look).
+  vec2 ripples(vec2 P, float t) {
+    vec2 g = vec2(0.0);
+    float a;
+    a = dot(P, vec2(0.80, 0.60)) * 0.165 + t * 1.30;
+    g += vec2(0.80, 0.60) * cos(a) * 0.16;
+    a = dot(P, vec2(-0.50, 0.866)) * 0.273 + t * 1.65;
+    g += vec2(-0.50, 0.866) * cos(a) * 0.13;
+    a = dot(P, vec2(0.95, -0.31)) * 0.449 + t * 2.10;
+    g += vec2(0.95, -0.31) * cos(a) * 0.09;
+    a = dot(P, vec2(-0.20, -0.98)) * 0.70 + t * 2.60;
+    g += vec2(-0.20, -0.98) * cos(a) * 0.06;
+    a = dot(P, vec2(0.60, -0.80)) * 1.14 + t * 3.30;
+    g += vec2(0.60, -0.80) * cos(a) * 0.04;
+    return g;
+  }
 
   void main() {
-    // Wave crests get the shallow colour, troughs get the deep colour
-    float t = smoothstep(-0.9, 0.9, vHeight);
-    vec3 base = mix(uColorDeep, uColorShallow, t);
+    // Fine ripples fade with distance, so the far sea is calm and does not shimmer
+    float detail = 1.0 - smoothstep(120.0, 700.0, vDist);
+    vec2 g = ripples(vP, uTime) * detail;
 
-    // Cheap specular where the water rises
-    float spec = pow(max(0.0, vHeight + 0.4), 6.0) * 0.55;
-    vec3 finalColor = base + uSunColor * spec;
+    // Surface normal in world space (the plane is turned flat: local (x, y, z) -> world (x, z, -y))
+    vec3 N = normalize(vec3(-g.x, 1.0, g.y));
+    vec3 V = normalize(cameraPosition - vWorld);
+    vec3 L = normalize(uSunDir);
 
-    // Gentle foam at the very top of big crests
-    float foam = smoothstep(0.7, 1.1, vHeight) * 0.25;
-    finalColor = mix(finalColor, vec3(0.95, 0.98, 1.0), foam);
+    float facing = clamp(dot(N, V), 0.0, 1.0);
 
-    gl_FragColor = vec4(finalColor, 0.92);
+    // Water colour: deep when looked at from the side, lighter when looked straight down
+    vec3 body = mix(uColorDeep, uColorShallow, facing * facing * 0.55 + clamp(vHeight * 0.12, 0.0, 0.2));
+
+    // Reflection of the sky, stronger at grazing angles (Fresnel)
+    vec3 R = reflect(-V, N);
+    vec3 sky = mix(uHorizon, uZenith, pow(clamp(R.y, 0.0, 1.0), 0.5));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+    vec3 color = mix(body, sky, clamp(fresnel * 1.15, 0.0, 1.0));
+
+    // Sun glitter: a bright path on the water
+    vec3 H = normalize(L + V);
+    float nh = max(dot(N, H), 0.0);
+    float glitter = pow(nh, 220.0) * 1.6 + pow(nh, 28.0) * 0.18;
+    color += uSunColor * glitter * (0.4 + 0.6 * detail);
+
+    // Foam on the steepest ripples and the highest swells
+    float foam = smoothstep(0.30, 0.50, length(g)) * 0.35 + smoothstep(1.0, 1.25, vHeight) * 0.2;
+    color = mix(color, vec3(0.95, 0.98, 1.0), clamp(foam, 0.0, 0.5));
+
+    // Haze toward the horizon, same colour as the sky and fog of the scene
+    float haze = smoothstep(uFogNear, uFogFar, vDist);
+    color = mix(color, uHorizon, haze);
+
+    gl_FragColor = vec4(color, mix(0.93, 1.0, haze));
   }
 `;
 
 export function createOcean(size: number = 2000): THREE.Mesh {
-  // 128x128 grid is dense enough for smooth waves, light enough for a phone
+  // 128x128 grid: the swells are long enough for it, the ripples are drawn per pixel, and it stays light for a phone
   const geo = new THREE.PlaneGeometry(size, size, 128, 128);
 
   const uniforms = {
     uTime: { value: 0 },
     uColorDeep: { value: new THREE.Color(0x002f5f) },
-    uColorShallow: { value: new THREE.Color(0x4a9fd4) },
+    uColorShallow: { value: new THREE.Color(0x2f86c0) },
     uSunColor: { value: new THREE.Color(0xfff6d8) },
+    uSunDir: { value: new THREE.Vector3(200, 300, 100).normalize() }, // same place as the light in createSkyAndLights
+    uHorizon: { value: new THREE.Color(0x87ceeb) },                    // same as the scene background and fog
+    uZenith: { value: new THREE.Color(0x3b7fc4) },
+    uFogNear: { value: 500 },
+    uFogFar: { value: 1500 },
   };
 
   const mat = new THREE.ShaderMaterial({
