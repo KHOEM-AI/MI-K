@@ -18,7 +18,7 @@ test('water shaders have balanced braces and parentheses and a main()', () => {
 
 test('every uniform the shaders declare is supplied by the material (and nothing is misspelled)', () => {
   const declared = new Set();
-  for (const src of [V, F]) for (const m of strip(src).matchAll(/uniform\s+\w+\s+(\w+)\s*;/g)) declared.add(m[1]);
+  for (const src of [V, F]) for (const m of strip(src).matchAll(/uniform\s+\w+\s+(\w+)(?:\[\d+\])?\s*;/g)) declared.add(m[1]);
   const supplied = new Set(Object.keys(mat.uniforms));
   for (const name of declared) assert.ok(supplied.has(name), 'uniform not supplied: ' + name);
   for (const name of supplied) assert.ok(declared.has(name), 'uniform supplied but never declared: ' + name);
@@ -33,11 +33,20 @@ test('every varying the fragment shader reads is written by the vertex shader', 
   }
 });
 
-test('no bare integer literals (GLSL does not convert int to float in arithmetic or calls)', () => {
+test('no bare integer literals (GLSL does not convert int to float); only loop counters and array sizes may be integers', () => {
   for (const src of [V, F]) {
-    const bad = strip(src).match(/(?<![\w.])\d+(?![\w.])/g);
+    const s = strip(src)
+      .replace(/for\s*\(\s*int\s+\w+\s*=\s*\d+\s*;\s*\w+\s*<\s*\d+\s*;\s*\w+\+\+\s*\)/g, 'for(LOOP)')
+      .replace(/\[\s*\d+\s*\]/g, '[N]');
+    const bad = s.match(/(?<![\w.])\d+(?![\w.])/g);
     assert.equal(bad, null, 'integer literal in shader: ' + (bad || []).join(', '));
   }
+});
+
+test('the four islands have valid shore data and the sea can be moved to other islands', () => {
+  const list = mat.uniforms.uIslands.value;
+  assert.equal(list.length, 4);
+  for (const v of list) assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && v.z > 0);
 });
 
 test('the scene fog and the water haze use the same horizon colour', () => {

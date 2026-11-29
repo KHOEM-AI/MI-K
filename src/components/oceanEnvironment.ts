@@ -7,13 +7,11 @@ import * as THREE from 'three';
 const VERTEX = `
   uniform float uTime;
   varying float vHeight;
-  varying vec2 vP;
   varying vec3 vWorld;
   varying float vDist;
 
   void main() {
     vec3 p = position;
-    vP = position.xy;
 
     // Only LONG swells move the mesh (wavelength 110+ units, many grid cells each), so the
     // surface is never sampled too coarsely. The small ripples are made per pixel below.
@@ -40,10 +38,11 @@ const FRAGMENT = `
   uniform vec3 uSunDir;
   uniform vec3 uHorizon;
   uniform vec3 uZenith;
+  uniform vec3 uLagoon;
+  uniform vec3 uIslands[4]; // x, z, shore radius of each island
   uniform float uFogNear;
   uniform float uFogFar;
   varying float vHeight;
-  varying vec2 vP;
   varying vec3 vWorld;
   varying float vDist;
 
@@ -68,17 +67,31 @@ const FRAGMENT = `
   void main() {
     // Fine ripples fade with distance, so the far sea is calm and does not shimmer
     float detail = 1.0 - smoothstep(120.0, 700.0, vDist);
-    vec2 g = ripples(vP, uTime) * detail;
+    vec2 g = ripples(vWorld.xz, uTime) * detail;
 
-    // Surface normal in world space (the plane is turned flat: local (x, y, z) -> world (x, z, -y))
+    // Surface normal in world space (the water plane is flat, up is +Y)
     vec3 N = normalize(vec3(-g.x, 1.0, g.y));
     vec3 V = normalize(cameraPosition - vWorld);
     vec3 L = normalize(uSunDir);
 
     float facing = clamp(dot(N, V), 0.0, 1.0);
 
+    // Distance from the nearest island shore (negative = under the island)
+    float shore = 100000.0;
+    for (int i = 0; i < 4; i++) {
+      shore = min(shore, length(vWorld.xz - uIslands[i].xy) - uIslands[i].z);
+    }
+    float shallow = 1.0 - smoothstep(0.0, 70.0, shore);
+
     // Water colour: deep when looked at from the side, lighter when looked straight down
     vec3 body = mix(uColorDeep, uColorShallow, facing * facing * 0.55 + clamp(vHeight * 0.12, 0.0, 0.2));
+
+    // Slow, wide patches of lighter and darker water so the open sea is never one flat colour
+    float patch = 0.5 + 0.5 * sin(vWorld.x * 0.011 + sin(vWorld.z * 0.013) * 2.0) * sin(vWorld.z * 0.009 + uTime * 0.05);
+    body *= 0.85 + 0.3 * patch;
+
+    // Clear turquoise lagoon water around the islands
+    body = mix(body, uLagoon, shallow * 0.8);
 
     // Reflection of the sky, stronger at grazing angles (Fresnel)
     vec3 R = reflect(-V, N);
@@ -94,15 +107,36 @@ const FRAGMENT = `
 
     // Foam on the steepest ripples and the highest swells
     float foam = smoothstep(0.30, 0.50, length(g)) * 0.35 + smoothstep(1.0, 1.25, vHeight) * 0.2;
-    color = mix(color, vec3(0.95, 0.98, 1.0), clamp(foam, 0.0, 0.5));
+
+    // Surf: soft bands rolling toward each beach, and a thin line where water meets sand
+    float s = max(shore, 0.0);
+    float roll = 0.5 + 0.5 * sin(s * 0.55 - uTime * 1.4 + sin(vWorld.x * 0.2 + vWorld.z * 0.17) * 2.0);
+    float surf = (1.0 - smoothstep(0.0, 14.0, s)) * roll * 0.55 + (1.0 - smoothstep(0.0, 2.5, s)) * 0.8;
+    foam += surf * step(-0.001, shore);
+    color = mix(color, vec3(0.95, 0.98, 1.0), clamp(foam, 0.0, 0.85));
 
     // Haze toward the horizon, same colour as the sky and fog of the scene
     float haze = smoothstep(uFogNear, uFogFar, vDist);
     color = mix(color, uHorizon, haze);
 
+    // The shader writes straight to the screen, so convert from linear light to sRGB here;
+    // without this the whole sea looks far too dark and its horizon does not match the sky.
+    color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+
     gl_FragColor = vec4(color, mix(0.93, 1.0, haze));
   }
 `;
+
+/** Move the shoreline foam to other islands: list of { x, z, r } (at most 4). */
+export function setOceanIslands(ocean: THREE.Mesh, islands: { x: number; z: number; r: number }[]): void {
+  const mat = ocean.userData.waterMaterial as THREE.ShaderMaterial | undefined;
+  if (!mat) return;
+  const list = mat.uniforms.uIslands.value as THREE.Vector3[];
+  list.forEach((v, i) => {
+    const it = islands[i];
+    if (it) v.set(it.x, it.z, it.r); else v.set(1e6, 1e6, 0); // unused slot: far away
+  });
+}
 
 export function createOcean(size: number = 2000): THREE.Mesh {
   // 128x128 grid: the swells are long enough for it, the ripples are drawn per pixel, and it stays light for a phone
@@ -112,6 +146,9 @@ export function createOcean(size: number = 2000): THREE.Mesh {
     uTime: { value: 0 },
     uColorDeep: { value: new THREE.Color(0x002f5f) },
     uColorShallow: { value: new THREE.Color(0x2f86c0) },
+    uLagoon: { value: new THREE.Color(0x2fc4c0) },
+    // x, z, shore radius: the four islands of the Ocean World (see `configs` in WorldBuilder.ts)
+    uIslands: { value: [new THREE.Vector3(0, 0, 54), new THREE.Vector3(350, -200, 54), new THREE.Vector3(-300, 150, 54), new THREE.Vector3(250, 300, 54)] },
     uSunColor: { value: new THREE.Color(0xfff6d8) },
     uSunDir: { value: new THREE.Vector3(200, 300, 100).normalize() }, // same place as the light in createSkyAndLights
     uHorizon: { value: new THREE.Color(0x87ceeb) },                    // same as the scene background and fog
