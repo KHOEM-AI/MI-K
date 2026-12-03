@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSkyDome, createSkyState, readSky } from './skyClouds.ts';
 
 // ─── Realistic water shader: waves, gradient, fake specular ─────
 // The mesh exposes its ShaderMaterial in userData so an animation
@@ -39,6 +40,7 @@ const FRAGMENT = `
   uniform vec3 uHorizon;
   uniform vec3 uZenith;
   uniform vec3 uLagoon;
+  uniform float uDay; // 1 = day, 0 = night (from the scene's fog colour)
   uniform vec3 uIslands[4]; // x, z, shore radius of each island
   uniform float uFogNear;
   uniform float uFogFar;
@@ -92,6 +94,7 @@ const FRAGMENT = `
 
     // Clear turquoise lagoon water around the islands
     body = mix(body, uLagoon, shallow * 0.8);
+    body *= 0.10 + 0.90 * uDay;
 
     // Reflection of the sky, stronger at grazing angles (Fresnel)
     vec3 R = reflect(-V, N);
@@ -102,8 +105,13 @@ const FRAGMENT = `
     // Sun glitter: a bright path on the water
     vec3 H = normalize(L + V);
     float nh = max(dot(N, H), 0.0);
-    float glitter = pow(nh, 220.0) * 1.6 + pow(nh, 28.0) * 0.18;
-    color += uSunColor * glitter * (0.4 + 0.6 * detail);
+    float glitter = pow(nh, 220.0) * 1.6 + pow(nh, 28.0) * 0.18 + pow(nh, 14.0) * 0.22 * (1.0 - detail);
+    color += uSunColor * glitter * (0.4 + 0.6 * detail) * uDay;
+
+    // Light shining through the thin crest of a swell, on the side away from the sun
+    float crest = smoothstep(0.2, 1.0, vHeight);
+    float back = pow(max(dot(V, -L), 0.0), 3.0);
+    color += vec3(0.02, 0.16, 0.14) * crest * (0.3 + 0.7 * back) * uDay;
 
     // Foam on the steepest ripples and the highest swells
     float foam = smoothstep(0.30, 0.50, length(g)) * 0.35 + smoothstep(1.0, 1.25, vHeight) * 0.2;
@@ -113,7 +121,7 @@ const FRAGMENT = `
     float roll = 0.5 + 0.5 * sin(s * 0.55 - uTime * 1.4 + sin(vWorld.x * 0.2 + vWorld.z * 0.17) * 2.0);
     float surf = (1.0 - smoothstep(0.0, 14.0, s)) * roll * 0.55 + (1.0 - smoothstep(0.0, 2.5, s)) * 0.8;
     foam += surf * step(-0.001, shore);
-    color = mix(color, vec3(0.95, 0.98, 1.0), clamp(foam, 0.0, 0.85));
+    color = mix(color, vec3(0.95, 0.98, 1.0) * (0.12 + 0.88 * uDay), clamp(foam, 0.0, 0.85));
 
     // Haze toward the horizon, same colour as the sky and fog of the scene
     float haze = smoothstep(uFogNear, uFogFar, vDist);
@@ -155,6 +163,7 @@ export function createOcean(size: number = 2000): THREE.Mesh {
     uZenith: { value: new THREE.Color(0x3b7fc4) },
     uFogNear: { value: 500 },
     uFogFar: { value: 1500 },
+    uDay: { value: 1 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -172,12 +181,27 @@ export function createOcean(size: number = 2000): THREE.Mesh {
   mesh.name = 'ocean-water';
   mesh.userData.waterMaterial = mat;
 
+  // The sea follows the scene's sky: horizon colour, fog distance, sun and time of day are read every frame,
+  // so day, sunset and night change it without any extra code in the page.
+  const sky = createSkyState();
+  mesh.onBeforeRender = (_renderer, scene) => {
+    readSky(scene, sky);
+    uniforms.uHorizon.value.copy(sky.horizon);
+    uniforms.uZenith.value.copy(sky.zenith);
+    uniforms.uSunColor.value.copy(sky.sun);
+    uniforms.uSunDir.value.copy(sky.sunDir);
+    uniforms.uFogNear.value = sky.fogNear;
+    uniforms.uFogFar.value = sky.fogFar;
+    uniforms.uDay.value = sky.day;
+  };
+
   return mesh;
 }
 
 export function createSkyAndLights(scene: THREE.Scene): void {
   scene.background = new THREE.Color(0x87CEEB);
   scene.fog = new THREE.Fog(0x87CEEB, 500, 1500);
+  scene.add(createSkyDome(2600)); // gradient sky that follows day / sunset / night
 
   const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.7);
   hemiLight.position.set(0, 200, 0);

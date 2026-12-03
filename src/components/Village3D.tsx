@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { createSkyDome } from "./skyClouds.ts";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { useAutoQuality } from "./useAutoQuality";
@@ -236,6 +237,7 @@ export default function Village3D() {
     sceneRef.current = scene;
     scene.background = new THREE.Color("#87ceeb");
     scene.fog = new THREE.Fog("#87ceeb", 250, 700);
+    scene.add(createSkyDome(1800)); // gradient sky; follows the day / night colour of the fog
 
     const camera = new THREE.PerspectiveCamera(
       55,

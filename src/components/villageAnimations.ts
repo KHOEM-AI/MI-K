@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createCumulus, updateCloudLighting } from "./skyClouds.ts";
 
 const mat = (color: string, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.05, ...opts });
@@ -118,32 +119,10 @@ export interface DriftCloud {
 
 export function createCloud(
   scale = 1,
-  color = "#ffffff"
+  _color = "#ffffff"
 ): THREE.Group {
-  const g = new THREE.Group();
-  const cloudMat = mat(color, {
-    roughness: 1,
-    transparent: true,
-    opacity: 0.9,
-  });
-
-  // បង្កើតពពកពី sphere ៤-៦ តូច ៗ
-  const puffCount = 4 + Math.floor(Math.random() * 3);
-  for (let i = 0; i < puffCount; i++) {
-    const size = 2 + Math.random() * 2;
-    const puff = new THREE.Mesh(
-      new THREE.SphereGeometry(size, 8, 8),
-      cloudMat
-    );
-    puff.position.set(
-      (Math.random() - 0.5) * 6,
-      (Math.random() - 0.5) * 1.5,
-      (Math.random() - 0.5) * 4
-    );
-    puff.castShadow = false;
-    g.add(puff);
-  }
-
+  // a soft cumulus of camera-facing puffs (skyClouds.ts); `scale` makes it bigger
+  const g = createCumulus(Math.random, 24);
   g.scale.setScalar(scale);
   return g;
 }
@@ -183,6 +162,7 @@ export function updateClouds(
   elapsed: number,
   spread = 500
 ): void {
+  if (clouds.length > 0) updateCloudLighting(clouds[0].mesh); // night / sunset tint
   clouds.forEach((c) => {
     // រសាត់តាម X axis
     const offset = c.speed * elapsed * c.direction;
