@@ -44,3 +44,7 @@ typecheck-errors.txt
 # Python cache
 __pycache__/
 *.py[cod]
+
+exports/
+*.backup-*
+*.bak2
