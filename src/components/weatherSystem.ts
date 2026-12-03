@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCloudField, updateCloudLighting } from './skyClouds.ts';
 
 export class WeatherSystem {
   public rain: THREE.Points;
@@ -26,23 +27,9 @@ export class WeatherSystem {
     this.rain.visible = false;
     this.rain.name = 'rain';
 
-    // --- ពពក ---
-    this.clouds = new THREE.Group();
+    // --- ពពក: soft cumulus clouds (see skyClouds.ts) ---
+    this.clouds = createCloudField(16, { spread: 1300, minY: 140, maxY: 230, minWidth: 90, maxWidth: 190 });
     this.clouds.name = 'clouds';
-    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, roughness: 1 });
-    
-    for (let i = 0; i < 15; i++) {
-      const c = new THREE.Group();
-      const parts = 3 + Math.floor(Math.random() * 3);
-      for (let j = 0; j < parts; j++) {
-        const geo = new THREE.SphereGeometry(5 + Math.random() * 5, 8, 8);
-        const mesh = new THREE.Mesh(geo, cloudMat);
-        mesh.position.set(j * 6 - parts * 3, Math.random() * 2, Math.random() * 4 - 2);
-        c.add(mesh);
-      }
-      c.position.set((Math.random() - 0.5) * 800, 120 + Math.random() * 50, (Math.random() - 0.5) * 800);
-      this.clouds.add(c);
-    }
   }
 
   update(time: number, dt: number): void {
@@ -61,8 +48,9 @@ export class WeatherSystem {
     // ធ្វើឱ្យពពករសាត់
     this.clouds.children.forEach((cloud) => {
       cloud.position.x += dt * 3;
-      if (cloud.position.x > 400) cloud.position.x = -400;
+      if (cloud.position.x > 700) cloud.position.x = -700;
     });
+    updateCloudLighting(this.clouds); // darker at night, warm at sunset
   }
 
   toggleRain(): boolean {
