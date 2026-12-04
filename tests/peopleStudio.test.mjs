@@ -88,8 +88,8 @@ test("the bundled woman model is a real GLB with the clips the studio shows", ()
   assert.ok(isGlb(new Uint8Array(buf)), "not a GLB");
   const json = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString("utf8"));
   const names = json.animations.map((a) => a.name);
-  assert.ok(names.includes("SambaDance"), "SambaDance clip missing");
-  assert.equal(pickDefaultClip(names), "SambaDance");
+  for (const clip of ["Idle", "Walk", "Talk"]) assert.ok(names.includes(clip), clip + " clip missing");
+  assert.equal(pickDefaultClip(names), "Idle");
 });
 
 test("the studio is a tab of KHOEM-AI 3D and follows the 3D tab rules", () => {

@@ -2,8 +2,8 @@
 
 // Built-in cast: every person is a different model file. A person whose file is missing is reported, not faked.
 export const CAST = [
-  { id: 'woman', label: 'ស្រី · Woman', file: '/characters/fashion-model.glb', height: 1.67 },
-  { id: 'man', label: 'ប្រុស · Man', file: '/characters/man.glb', height: 1.78 },
+  { id: 'woman', label: 'ស្រី · Woman', file: '/characters/khoem-woman.glb', height: 1.67 },
+  { id: 'man', label: 'ប្រុស · Man', file: '/characters/khoem-man.glb', height: 1.78 },
 ];
 export const IMPORT_HEIGHT = 1.75;
 export const DEFAULT_SELECTION = ['woman'];
