@@ -104,22 +104,34 @@ export function trellisProvider({
       };
       const blob = new Blob([image.bytes], { type: image.mime });
       await call("/start_session", {});
-      const pre = await call("/preprocess_image", { image: handleFile(blob) });
+      const pre = await call("/preprocess_image", { input: handleFile(blob) });
       const picture = pre?.[0] ?? handleFile(blob);
       let out;
       if (api === "v2") {
-        const seed = (await call("/get_seed", [true, 0]))?.[0] ?? 0;
-        await call("/image_to_3d", [picture, seed, String(resolution),
-          7.5, 0.7, 12, 5.0,        // sparse structure: guidance, rescale, steps, rescale_t
-          7.5, 0.5, 12, 3.0,        // shape latent
-          1.0, 0.0, 12, 3.0]);      // texture latent
-        out = await call("/extract_glb", [300000, 2048]);   // mesh faces, texture size
+        const seed = (await call("/start_generation", [true, 0]))?.[0] ?? 0;
+
+        out = await call("/generate_glb", [
+          picture,
+          seed,
+          String(resolution),
+          7.5, 0.7, 12, 5.0,
+          7.5, 0.5, 12, 3.0,
+          1.0, 0.0, 12, 3.0,
+          300000, 2048
+        ]);
       } else {
         await call("/image_to_3d", {
           image: picture, multiimages: [], seed: 0,
-          ss_guidance_strength: 7.5, ss_sampling_steps: 12, slat_guidance_strength: 3, slat_sampling_steps: 12, multiimage_algo: "stochastic",
+          ss_guidance_strength: 7.5,
+          ss_sampling_steps: 12,
+          slat_guidance_strength: 3,
+          slat_sampling_steps: 12,
+          multiimage_algo: "stochastic",
         });
-        out = await call("/extract_glb", { mesh_simplify: 0.95, texture_size: 1024 });
+        out = await call("/extract_glb", {
+          mesh_simplify: 0.95,
+          texture_size: 1024
+        });
       }
       const file = out?.find((d) => d && typeof d === "object" && /\.glb(\?|$)/i.test(d.path ?? d.url ?? "")) ?? out?.[1] ?? out?.[0];
       const url = file?.url ?? (file?.path && session.client.config?.root ? `${session.client.config.root}/file=${file.path}` : null);

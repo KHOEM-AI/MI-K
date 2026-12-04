@@ -166,7 +166,7 @@ test("TRELLIS provider calls the Space in the right order and returns the downlo
     assert.deepEqual(calls.map((c) => c.endpoint), ["/start_session", "/preprocess_image", "/image_to_3d", "/extract_glb"]);
     assert.ok(calls.every((c) => c.space === "owner/space" && c.token === "t"));
     assert.deepEqual(calls[2].args.image, { url: "pre.png" }, "the preprocessed picture goes to image_to_3d");
-    assert.equal(calls[1].args.image.handled, true);
+    assert.equal(calls[1].args.input.handled, true);
     assert.equal(parseGlb(Buffer.from(await r.arrayBuffer())).json.asset.extras.testData, true);   // (it is our mock bytes, relayed)
   } finally { await s.close(); await files.close(); }
 });
@@ -178,9 +178,9 @@ test("TRELLIS provider: a sleeping Space, a failing step, and a link to a strang
   };
   const asleep = await run(async () => { throw new Error("Space is sleeping"); });
   assert.equal(asleep.status, 503); assert.match(asleep.error, /sleeping or broken/);
-  const failing = await run(async () => ({ handleFile: () => ({}), client: { predict: async (e) => { if (e === "/image_to_3d") throw new Error("GPU queue full"); return { data: [] }; } } }));
-  assert.equal(failing.status, 502); assert.match(failing.error, /image_to_3d failed: GPU queue full/);
-  const strange = await run(async () => ({ handleFile: () => ({}), client: { predict: async (e) => (e === "/extract_glb" ? { data: [null, { url: "https://evil.example/a.glb", path: "a.glb" }] } : { data: [] }) } }));
+  const failing = await run(async () => ({ handleFile: () => ({}), client: { predict: async (e) => { if (e === "/generate_glb") throw new Error("GPU queue full"); return { data: [] }; } } }));
+  assert.equal(failing.status, 502); assert.match(failing.error, /generate_glb failed: GPU queue full/);
+  const strange = await run(async () => ({ handleFile: () => ({}), client: { predict: async (e) => (e === "/generate_glb" ? { data: [null, { url: "https://evil.example/a.glb", path: "a.glb" }] } : { data: [] }) } }));
   assert.equal(strange.status, 502); assert.match(strange.error, /unexpected host/);
   const none = await run(async () => ({ handleFile: () => ({}), client: { predict: async () => ({ data: [] }) } }));
   assert.equal(none.status, 502); assert.match(none.error, /did not return a model/);
@@ -195,7 +195,7 @@ test("TRELLIS without @gradio/client installed says what to install", async () =
   } finally { await s.close(); }
 });
 
-test("TRELLIS.2 (the default Space): the five calls, in order, with the arguments the Space expects", async () => {
+test("TRELLIS.2 (the default Space): the four calls, in order, with the arguments the Space expects", async () => {
   const model = buildMockCar();
   const files = await listen((req, res) => { res.writeHead(200); res.end(model); });
   const calls = [];
@@ -205,8 +205,8 @@ test("TRELLIS.2 (the default Space): the five calls, in order, with the argument
       async predict(endpoint, args) {
         calls.push({ endpoint, args });
         if (endpoint === "/preprocess_image") return { data: [{ url: "pre.png" }] };
-        if (endpoint === "/get_seed") return { data: [1234] };
-        if (endpoint === "/extract_glb") return { data: [null, { path: "/tmp/m.glb", url: `${files.url}/m.glb` }] };
+        if (endpoint === "/start_generation") return { data: [1234] };
+        if (endpoint === "/generate_glb") return { data: [null, { path: "/tmp/m.glb", url: `${files.url}/m.glb` }] };
         return { data: [] };
       },
     },
@@ -215,11 +215,12 @@ test("TRELLIS.2 (the default Space): the five calls, in order, with the argument
   const s = await listen(createHandler({ provider }));
   try {
     assert.equal((await upload(s.url, PNG)).status, 200);
-    assert.deepEqual(calls.map((c) => c.endpoint), ["/start_session", "/preprocess_image", "/get_seed", "/image_to_3d", "/extract_glb"]);
+    assert.deepEqual(calls.map((c) => c.endpoint), ["/start_session", "/preprocess_image", "/start_generation", "/generate_glb"]);
     const gen = calls[3].args;
-    assert.equal(gen.length, 15);
+    assert.equal(gen.length, 17);
     assert.deepEqual(gen.slice(0, 3), [{ url: "pre.png" }, 1234, "1024"]);
-    assert.deepEqual(calls[4].args, [300000, 2048]);
+    assert.deepEqual(calls[2].args, [true, 0]);
+    assert.deepEqual(gen.slice(15), [300000, 2048]);
   } finally { await s.close(); await files.close(); }
 });
 
