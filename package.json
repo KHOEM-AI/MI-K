@@ -46,3 +46,10 @@
     "typescript": "^5.8.3"
   }
 }
+
+"scripts": {
+  "dev": "vite",
+  "start": "vite preview",
+  "build": "tsc --noEmit && vite build",
+  "preview": "vite preview"
+}
