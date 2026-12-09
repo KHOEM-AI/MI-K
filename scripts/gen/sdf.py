@@ -37,7 +37,7 @@ class Model:
         for fn,k in s.cuts:
             c=fn(P); d=-smin(-d,c,k) if k>0 else np.maximum(d,-c)
         return d
-    def mesh(s,lo,hi,vs,tau=0.05,path="out.glb",name="model",rough=0.8):
+    def mesh(s,lo,hi,vs,tau=0.05,path="out.glb",name="model",rough=0.8,ret=False):
         lo=np.array(lo,np.float32); hi=np.array(hi,np.float32)
         ax=[np.arange(lo[i],hi[i],vs,dtype=np.float32) for i in range(3)]
         X,Y,Z=np.meshgrid(*ax,indexing='ij'); P=np.stack([X.ravel(),Y.ravel(),Z.ravel()],1)
@@ -67,6 +67,7 @@ class Model:
                 dd=s.field((verts+nr*h).astype(np.float32)); occ+=w*np.clip(h-dd,0,None)
             ao=np.clip(1-s.ao*occ/tot*2.2,0.0,1.0)
             C=C*(0.55+0.45*ao)[:,None]
+        if ret: return verts.astype(np.float32),faces.astype(np.uint32),np.clip(C,0,1)
         g=GLB(srgb=True); mat=g.mat((1,1,1),rough)
         g.add(verts.astype(np.float32),faces.astype(np.uint32),mat,np.clip(C,0,1),name); g.save(path,name)
         return len(faces),len(verts)

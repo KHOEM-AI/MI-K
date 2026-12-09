@@ -1,0 +1,182 @@
+{
+ "tiger": {
+  "file": "/models/animals/tiger.glb",
+  "joints": 34,
+  "clips": [
+   {
+    "name": "Walk",
+    "duration": 0.95,
+    "loop": true,
+    "category": "locomotion"
+   },
+   {
+    "name": "Run",
+    "duration": 0.55,
+    "loop": true,
+    "category": "locomotion"
+   },
+   {
+    "name": "Idle",
+    "duration": 4.0,
+    "loop": true,
+    "category": "basic"
+   },
+   {
+    "name": "TurnHead",
+    "duration": 5.0,
+    "loop": true,
+    "category": "head"
+   },
+   {
+    "name": "Jump",
+    "duration": 1.4,
+    "loop": true,
+    "category": "action"
+   },
+   {
+    "name": "LookAround",
+    "duration": 6.0,
+    "loop": true,
+    "category": "head"
+   },
+   {
+    "name": "Eat",
+    "duration": 4.0,
+    "loop": true,
+    "category": "behaviour"
+   },
+   {
+    "name": "Sleep",
+    "duration": 6.0,
+    "loop": true,
+    "category": "behaviour"
+   },
+   {
+    "name": "Roar",
+    "duration": 3.2,
+    "loop": true,
+    "category": "special"
+   }
+  ]
+ },
+ "dog": {
+  "file": "/models/animals/dog.glb",
+  "joints": 34,
+  "clips": [
+   {
+    "name": "Walk",
+    "duration": 0.95,
+    "loop": true,
+    "category": "locomotion"
+   },
+   {
+    "name": "Run",
+    "duration": 0.55,
+    "loop": true,
+    "category": "locomotion"
+   },
+   {
+    "name": "Idle",
+    "duration": 4.0,
+    "loop": true,
+    "category": "basic"
+   },
+   {
+    "name": "TurnHead",
+    "duration": 5.0,
+    "loop": true,
+    "category": "head"
+   },
+   {
+    "name": "Jump",
+    "duration": 1.4,
+    "loop": true,
+    "category": "action"
+   },
+   {
+    "name": "LookAround",
+    "duration": 6.0,
+    "loop": true,
+    "category": "head"
+   },
+   {
+    "name": "Eat",
+    "duration": 4.0,
+    "loop": true,
+    "category": "behaviour"
+   },
+   {
+    "name": "Sleep",
+    "duration": 6.0,
+    "loop": true,
+    "category": "behaviour"
+   },
+   {
+    "name": "Bark",
+    "duration": 1.6,
+    "loop": true,
+    "category": "special"
+   }
+  ]
+ },
+ "cow": {
+  "file": "/models/animals/cow.glb",
+  "joints": 34,
+  "clips": [
+   {
+    "name": "Walk",
+    "duration": 0.95,
+    "loop": true,
+    "category": "locomotion"
+   },
+   {
+    "name": "Run",
+    "duration": 0.55,
+    "loop": true,
+    "category": "locomotion"
+   },
+   {
+    "name": "Idle",
+    "duration": 4.0,
+    "loop": true,
+    "category": "basic"
+   },
+   {
+    "name": "TurnHead",
+    "duration": 5.0,
+    "loop": true,
+    "category": "head"
+   },
+   {
+    "name": "Jump",
+    "duration": 1.4,
+    "loop": true,
+    "category": "action"
+   },
+   {
+    "name": "LookAround",
+    "duration": 6.0,
+    "loop": true,
+    "category": "head"
+   },
+   {
+    "name": "Eat",
+    "duration": 4.0,
+    "loop": true,
+    "category": "behaviour"
+   },
+   {
+    "name": "Sleep",
+    "duration": 6.0,
+    "loop": true,
+    "category": "behaviour"
+   },
+   {
+    "name": "Chew",
+    "duration": 3.0,
+    "loop": true,
+    "category": "special"
+   }
+  ]
+ }
+}

@@ -1,13 +1,15 @@
 # Animal generators (Python)
 
-Hand-tuned animals that are NOT built by `scripts/make-animals.mjs`: elephant, tiger, cow, dog, fish.
-Needs: python3, numpy, scikit-image (`pip install numpy scikit-image`); fish needs only numpy.
+Needs: python3, numpy, scipy, scikit-image.
 
-    python3 scripts/gen/elephant.py public/models/animals/elephant.glb
-    python3 scripts/gen/tiger.py    public/models/animals/tiger.glb
-    python3 scripts/gen/cow.py      public/models/animals/cow.glb
-    python3 scripts/gen/dog.py      public/models/animals/dog.glb
-    python3 scripts/gen/fish.py     public/models/animals/fish.glb
+Rigged quadrupeds (tiger, dog, cow): one smooth skin (blended shapes + marching cubes),
+34-joint (with jaw) skeleton, skin weights, and clips Idle, Walk, Run, Jump, TurnHead, LookAround, Eat, Sleep + Roar (tiger), Bark (dog), Chew (cow).
 
-Elephant, tiger, cow and dog are one smooth skin made from blended shapes (signed distance fields)
-meshed with marching cubes, so legs, neck and head join without seams.
+    python3 scripts/gen/rig_animals.py tiger 1.2   # writes tiger_rig.glb
+    python3 scripts/gen/rig_animals.py dog   1.15
+    python3 scripts/gen/rig_animals.py cow   1.2
+    python3 scripts/gen/check_all.py               # validates every clip (loops, ground) and renders previews
+
+The number is a mesh-detail multiplier (bigger = lighter file).
+Elephant and fish: `elephant.py`, `fish.py` (static, not rigged).
+`scripts/make-animals.mjs` must not be used for tiger, dog or cow any more.

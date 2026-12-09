@@ -3,9 +3,9 @@ from sdf import *
 M=Model()
 TAN=(0.70,0.51,0.32); CRM=(0.93,0.86,0.72); DK=(0.20,0.13,0.09); HORN=(0.90,0.85,0.72); PINK=(0.82,0.58,0.55); BLK=(0.02,0.02,0.02)
 # zebu: barrel torso, big chest, hip bones, shoulder hump, throat dewlap
-M.add(lambda P: ell(P,(0.0,0.84,0),(0.64,0.34,0.27)),0.0,TAN)
-M.add(lambda P: ell(P,(0.38,0.80,0),(0.30,0.37,0.26)),0.2,TAN)
-M.add(lambda P: ell(P,(-0.42,0.86,0),(0.30,0.33,0.27)),0.2,TAN)
+M.add(lambda P: ell(P,(0.0,0.84,0),(0.64,0.34,0.235)),0.0,TAN)
+M.add(lambda P: ell(P,(0.38,0.80,0),(0.30,0.37,0.23)),0.2,TAN)
+M.add(lambda P: ell(P,(-0.42,0.86,0),(0.30,0.33,0.235)),0.2,TAN)
 M.add(lambda P: ell(P,(0.40,1.16,0),(0.21,0.18,0.15)),0.18,TAN)      # hump
 M.add(lambda P: ell(P,(0.0,0.62,0),(0.55,0.14,0.22)),0.14,CRM)
 M.add(lambda P: ell(P,(0.62,0.64,0),(0.22,0.22,0.09)),0.15,TAN)      # dewlap
@@ -23,10 +23,10 @@ for s in (1,-1):
     M.add(lambda P,hp=hp: chain(P,hp,np.linspace(0.075,0.04,10)),0.04,HORN)
 M.cut(lambda P: ell(P,(1.16,0.78,0),(0.2,0.006,0.1),rotZ(-0.6)),0.01)
 # legs: slim, jointed, hooves
-for z in (0.15,-0.15):
+for z in (0.13,-0.13):
     limb(M,[(0.40,0.70,z),(0.38,0.44,z),(0.40,0.13,z),(0.41,0.06,z)],[0.10,0.078,0.056,0.054],TAN,k=0.12)
     M.add(lambda P,z=z: ell(P,(0.43,0.04,z),(0.07,0.045,0.065)),0.03,DK)
-for z in (0.16,-0.16):
+for z in (0.14,-0.14):
     limb(M,[(-0.42,0.74,z),(-0.30,0.46,z),(-0.50,0.28,z),(-0.46,0.07,z)],[0.14,0.09,0.062,0.054],TAN,k=0.12)
     M.add(lambda P,z=z: ell(P,(-0.44,0.04,z),(0.07,0.045,0.065)),0.03,DK)
 # long tail with dark tuft
@@ -44,5 +44,8 @@ def patches(V,N,C,D):
     cd=M.cutD[0]; mk=np.clip(1-np.abs(cd)/0.012,0,1)
     return out*(1-0.8*mk[:,None])
 M.mods.append(patches)
-n,v=M.mesh((-0.95,-0.02,-0.5),(1.5,1.6,0.5),0.0185,tau=0.03,path=sys.argv[1] if len(sys.argv)>1 else "cow4.glb",name="cow")
-print("tris",n,"verts",v)
+BOX=((-0.95,-0.02,-0.5),(1.5,1.6,0.5)); VS=0.0185; TAU=0.03
+NAME="cow"
+if __name__=="__main__":
+    n,v=M.mesh(BOX[0],BOX[1],VS,tau=TAU,path=sys.argv[1] if len(sys.argv)>1 else "cow4.glb",name=NAME)
+    print("tris",n,"verts",v)
