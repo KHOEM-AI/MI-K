@@ -26,6 +26,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 type Api = {
   load: (buf: ArrayBuffer) => Promise<{ materials: string[]; body: string; clips: string[]; leds: number; wheels: number }>;
   clear: () => void;
+  setGhostMode: (enabled: boolean) => void;
   procedural: (key: string) => Promise<{ materials: string[]; body: string; clips: string[]; leds: number; wheels: number }>;
   adopt: (g: GLTF) => Promise<{ materials: string[]; body: string; clips: string[]; leds: number; wheels: number }>;
   setColor: (material: string, hex: string) => void;
@@ -44,6 +45,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
   const speedRef = useRef(0.6);
   const wheelRef = useRef(false);
   const axisRef = useRef<"x" | "y" | "z">("x");
+  const ghostRef = useRef(false);
 
   const [ready, setReady] = useState(false);
   const [vehicleId, setVehicleId] = useState(VEHICLES[0].id);
@@ -59,6 +61,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
   const [ledMode, setLedMode] = useState("");
   const [wheels, setWheels] = useState(0);
   const [spin, setSpin] = useState(false);
+  const [ghost, setGhost] = useState(false);
   const [axis, setAxis] = useState<"x" | "y" | "z">("x");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -82,7 +85,12 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
         const host = hostRef.current;
         if (disposed || !host) return;
 
-        const gl = new THREE.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
+        const gl = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        gl.toneMapping = THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = 1.05;
+        gl.shadowMap.enabled = true;
+        gl.shadowMap.type = THREE.PCFSoftShadowMap;
+        gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer = gl;
         gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         host.appendChild(gl.domElement);
@@ -91,9 +99,18 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
         const scene: Scene = new THREE.Scene();
         scene.background = new THREE.Color(0x0b1220);
         const pm = new THREE.PMREMGenerator(gl);
-        scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+        const { RGBELoader } = await import("three/examples/jsm/loaders/RGBELoader.js");
+        const hdrTex = await new RGBELoader().loadAsync("/hdri/studio.hdr").catch(() => null);
+        if (hdrTex) {
+          hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+          scene.environment = hdrTex;
+        } else {
+          scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+        }
+        scene.environmentIntensity = 1.25;
         const sun = new THREE.DirectionalLight(0xffffff, 2);
         sun.position.set(3, 5, 4);
+        sun.castShadow = true;
         scene.add(sun, new THREE.HemisphereLight(0xaaccff, 0x223344, 0.6));
         const floor = new THREE.Mesh(new THREE.CircleGeometry(4, 64), new THREE.MeshStandardMaterial({ color: 0x1b2438, roughness: 0.9 }));
         floor.rotation.x = -Math.PI / 2;
@@ -129,6 +146,8 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
         const groups = new Map<string, Material[]>();
         const original = new Map<Material, { color?: string; emissive?: string; intensity?: number }>();
         let wheelNodes: Object3D[] = [];
+        let baseY = 0;
+        const ghostState = new Map<Material, { transparent: boolean; opacity: number; depthWrite: boolean; emissive?: string; emissiveIntensity?: number; wireframe?: boolean }>();
         let angle = 0;
         const rec = { active: false, start: 0, done: null as null | (() => void) };
 
@@ -178,6 +197,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
             const b = new THREE.Box3().setFromObject(m);
             const c = b.getCenter(new THREE.Vector3());
             m.position.set(m.position.x - c.x, m.position.y - b.min.y, m.position.z - c.z); // centred, standing on the floor
+            baseY = m.position.y;
             pivot.add(m);
         floor.visible = true;
             model = m;
@@ -201,6 +221,12 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
                 groups.set(name, list);
                 areas.set(name, (areas.get(name) || 0) + area);
                 const any = mat as unknown as { color?: { getHexString: () => string }; emissive?: { getHexString: () => string }; emissiveIntensity?: number };
+                if (!isLedName(name) && !isWheelName(name) && !/glass|window|windshield/i.test(name)) {
+                  const phys = mat as unknown as { clearcoat?: number; clearcoatRoughness?: number; envMapIntensity?: number };
+                  phys.clearcoat = 1.0;
+                  phys.clearcoatRoughness = 0.08;
+                  phys.envMapIntensity = 1.35;
+                }
                 original.set(mat, {
                   color: any.color ? `#${any.color.getHexString()}` : undefined,
                   emissive: any.emissive ? `#${any.emissive.getHexString()}` : undefined,
@@ -226,7 +252,47 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
               wheels: wheelNodes.length,
             };
           },
-          clear: freeModel,
+          clear: () => { ghostState.clear(); freeModel(); },
+          setGhostMode(enabled: boolean) {
+            if (!model) return;
+            if (enabled) {
+              model.traverse((o) => {
+                const mesh = o as Mesh;
+                if (!mesh.isMesh) return;
+                (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((mat) => {
+                  if (!ghostState.has(mat)) {
+                    const any = mat as unknown as { transparent?: boolean; opacity?: number; depthWrite?: boolean; emissive?: { getHexString: () => string; set: (v: string) => void }; emissiveIntensity?: number; wireframe?: boolean };
+                    ghostState.set(mat, {
+                      transparent: Boolean(any.transparent),
+                      opacity: typeof any.opacity === "number" ? any.opacity : 1,
+                      depthWrite: any.depthWrite !== false,
+                      emissive: any.emissive ? "#" + any.emissive.getHexString() : undefined,
+                      emissiveIntensity: any.emissiveIntensity,
+                      wireframe: Boolean(any.wireframe),
+                    });
+                  }
+                  const any = mat as unknown as { transparent?: boolean; opacity?: number; depthWrite?: boolean; emissive?: { set: (v: string) => void }; emissiveIntensity?: number; wireframe?: boolean };
+                  any.transparent = true;
+                  any.opacity = 0.42;
+                  any.depthWrite = false;
+                  if (any.emissive) {
+                    any.emissive.set("#67e8f9");
+                    any.emissiveIntensity = 1.45;
+                  }
+                });
+              });
+            } else {
+              ghostState.forEach((st, mat) => {
+                const any = mat as unknown as { transparent?: boolean; opacity?: number; depthWrite?: boolean; emissive?: { set: (v: string) => void }; emissiveIntensity?: number; wireframe?: boolean };
+                any.transparent = st.transparent;
+                any.opacity = st.opacity;
+                any.depthWrite = st.depthWrite;
+                if (st.emissive && any.emissive) any.emissive.set(st.emissive);
+                if (st.emissiveIntensity !== undefined) any.emissiveIntensity = st.emissiveIntensity;
+                any.wireframe = st.wireframe;
+              });
+            }
+          },
           setColor(materialName, hex) {
             (groups.get(materialName) || []).forEach((mat) => {
               const c = (mat as unknown as { color?: { set: (v: string) => void } }).color;
@@ -304,6 +370,9 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
             pivot.rotation.y = angle;
           }
           if (mixer) mixer.update(dt);
+          if (model) {
+            model.position.y = ghostRef.current ? baseY + 0.08 + Math.sin(now * 0.003) * 0.045 : baseY;
+          }
           if (wheelRef.current) wheelNodes.forEach((w) => { w.rotation[axisRef.current] += 6 * dt; });
           controls.update();
           gl.render(scene, camera);
@@ -366,7 +435,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
     (async () => {
       setErr(""); setNote("");
       try {
-        const r = await fetch(vehicle.glb);
+        const r = await fetch(vehicle.id === "v99" || vehicle.id === "s05" ? "/__no_sedan__.glb" : vehicle.glb);
         const buf = r.ok ? await r.arrayBuffer() : null;
         if (cancelled) return;
         if (buf && isGlb(buf)) await loadBuffer(buf, `${vehicle.name} (${vehicle.glb})`);
@@ -433,6 +502,13 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
         </label>
         <button style={soft} disabled={!hasModel || busy} onClick={() => void shot()}><TabIcon name="camera" size={16} /> PNG</button>
         <button style={soft} disabled={!hasModel || busy} onClick={() => void record()}><TabIcon name="video" size={16} /> 360° → WebM</button>
+        <button style={ghost ? btn : soft} disabled={!hasModel || busy} onClick={() => {
+          const next = !ghost;
+          setGhost(next);
+          ghostRef.current = next;
+          const fn = (apiRef.current as unknown as { setGhostMode?: (v: boolean) => void } | null)?.setGhostMode;
+          if (fn) fn(next);
+        }}>👻 ខ្មោច · Ghost</button>
       </div>
 
       <div style={box}>
