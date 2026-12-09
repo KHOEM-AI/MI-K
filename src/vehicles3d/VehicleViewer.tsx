@@ -46,6 +46,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
   const wheelRef = useRef(false);
   const axisRef = useRef<"x" | "y" | "z">("x");
   const ghostRef = useRef(false);
+  const doorsOpenRef = useRef(false);
 
   const [ready, setReady] = useState(false);
   const [vehicleId, setVehicleId] = useState(VEHICLES[0].id);
@@ -147,6 +148,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
         const original = new Map<Material, { color?: string; emissive?: string; intensity?: number }>();
         let wheelNodes: Object3D[] = [];
         let baseY = 0;
+        let doorProgress = 0;
         const ghostState = new Map<Material, { transparent: boolean; opacity: number; depthWrite: boolean; emissive?: string; emissiveIntensity?: number; wireframe?: boolean }>();
         let angle = 0;
         const rec = { active: false, start: 0, done: null as null | (() => void) };
@@ -371,6 +373,16 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
           }
           if (mixer) mixer.update(dt);
           if (model) {
+            const doors = (model.userData?.doors as Record<string, Group> | undefined) || null;
+            if (doors) {
+              const targetP = doorsOpenRef.current ? 1 : 0;
+              doorProgress += (targetP - doorProgress) * Math.min(1, dt * 7);
+              const swing = doorProgress * 1.05;
+              if (doors.left) doors.left.rotation.y = swing;
+              if (doors.right) doors.right.rotation.y = -swing;
+            }
+          }
+          if (model) {
             model.position.y = ghostRef.current ? baseY + 0.08 + Math.sin(now * 0.003) * 0.045 : baseY;
           }
           if (wheelRef.current) wheelNodes.forEach((w) => { w.rotation[axisRef.current] += 6 * dt; });
@@ -508,7 +520,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
           ghostRef.current = next;
           const fn = (apiRef.current as unknown as { setGhostMode?: (v: boolean) => void } | null)?.setGhostMode;
           if (fn) fn(next);
-        }}>👻 ខ្មោច · Ghost</button>
+        }}>ខ្មោច · Ghost</button>
       </div>
 
       <div style={box}>
