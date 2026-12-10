@@ -48,3 +48,4 @@ __pycache__/
 exports/
 *.backup-*
 *.bak2
+*.bak*
