@@ -36,13 +36,37 @@ interface Rig {
   legL: Group; legR: Group; kneeL: Group; kneeR: Group;
 }
 
+function makeSkinGrain(T: Three): import("three").CanvasTexture {
+  const size = 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d");
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.max(150, Math.min(245, 212 + (Math.random() - 0.5) * 44));
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new T.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.repeat.set(5, 5);
+  return tex;
+}
+
 // Body built from tapered limbs, with a face, hands, fingers, shoes and clothing details.
 // Units: metres for a 1.75 m person, then scaled to the person's height.
 // The figure faces +z. A limb hangs down (-y) from its joint, so rotation.x > 0 swings it backwards.
 function buildPerson(T: Three, p: Person): Rig {
   const mat = (color: number, rough: number, extra: { side?: 0 | 1 | 2 } = {}): Material =>
     new T.MeshStandardMaterial({ color, roughness: rough, ...extra });
-  const skin = mat(p.skin, 0.62), top = mat(p.top, 0.8, { side: T.DoubleSide }), bottom = mat(p.bottom, 0.85);
+  const grain = makeSkinGrain(T);
+  const skin = new T.MeshStandardMaterial({ color: p.skin, roughness: 0.86, metalness: 0.0, roughnessMap: grain, bumpMap: grain, bumpScale: 0.0022 });
+  const top = mat(p.top, 0.9, { side: T.DoubleSide }), bottom = mat(p.bottom, 0.92);
   const hair = mat(p.hair, 0.45), dark = mat(0x0b0b0d, 0.5);
   const white = mat(0xf6f6f4, 0.3), iris = mat(p.female ? 0x3a2418 : 0x2e1d14, 0.3);
   const lip = mat(p.female ? 0xa8504f : 0x9a5a50, 0.5);
@@ -52,6 +76,8 @@ function buildPerson(T: Three, p: Person): Rig {
   const add = (parent: Object3D, geo: BufferGeometry, m: Material, x = 0, y = 0, z = 0): Mesh => {
     const mesh = new T.Mesh(geo, m);
     mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;
   };
@@ -267,7 +293,11 @@ export default function HumanViewer() {
         const host = hostRef.current;
         if (disposed || !host) return;
 
-        const gl = new T.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
+        const gl = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        gl.toneMapping = T.ACESFilmicToneMapping;
+        gl.toneMappingExposure = 0.92;
+        gl.shadowMap.enabled = true;
+        gl.shadowMap.type = T.PCFSoftShadowMap;
         renderer = gl;
         gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         host.appendChild(gl.domElement);
@@ -275,14 +305,26 @@ export default function HumanViewer() {
 
         const scene: Scene = new T.Scene();
         scene.background = new T.Color(0x141b2b);
+        let envRT: import("three").WebGLCubeRenderTarget | null = null;
+        let pmrem: import("three").PMREMGenerator | null = null;
+        try {
+          const { RoomEnvironment } = await import("three/examples/jsm/environments/RoomEnvironment.js");
+          const gen = new T.PMREMGenerator(gl);
+          pmrem = gen;
+          envRT = gen.fromScene(new RoomEnvironment(), 0.04);
+          scene.environment = envRT.texture;
+          scene.environmentIntensity = 0.42;
+        } catch {}
         scene.add(new T.HemisphereLight(0xfff6e8, 0x5a6478, 2.3));
         const key = new T.DirectionalLight(0xfff1dd, 2.8);
         key.position.set(3, 5, 4);
+        key.castShadow = true;
         const rim = new T.DirectionalLight(0x39cfff, 1.2);
         rim.position.set(-4, 2, -3);
         scene.add(key, rim);
         const floor = new T.Mesh(new T.CircleGeometry(1.6, 48), new T.MeshStandardMaterial({ color: 0x3b4357, roughness: 0.9 }));
         floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
         scene.add(floor);
         const pivot: Group = new T.Group();
         scene.add(pivot);
@@ -345,6 +387,7 @@ export default function HumanViewer() {
               if (mine !== seq) return null;
               free();
               const m = gltf.scene;
+              m.traverse((o) => { const mesh = o as Mesh; if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; } });
               const s0 = new T.Box3().setFromObject(m).getSize(new T.Vector3());
               m.scale.multiplyScalar(p.height / 100 / (s0.y || 1));
               m.updateMatrixWorld(true);
