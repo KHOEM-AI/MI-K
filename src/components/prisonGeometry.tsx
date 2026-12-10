@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createWake } from './seaFx.ts';
 
 // បង្កើតដីកោះ (Realistic Island Terrain)
 export function createIslandGeometry(size: number = 50): THREE.Group {
@@ -228,5 +229,6 @@ export function createTransportShip(): THREE.Group {
     }
   }
 
+  group.add(createWake()); // foam trail behind the ship
   return group;
 }

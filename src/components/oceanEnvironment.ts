@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSkyDome, createSkyState, readSky } from './skyClouds.ts';
+import { createSkyDome, createSkyState, guardShader, readSky } from './skyClouds.ts';
 
 // ─── Realistic water shader: waves, gradient, fake specular ─────
 // The mesh exposes its ShaderMaterial in userData so an animation
@@ -41,7 +41,10 @@ const FRAGMENT = `
   uniform vec3 uZenith;
   uniform vec3 uLagoon;
   uniform float uDay; // 1 = day, 0 = night (from the scene's fog colour)
-  uniform vec3 uIslands[4]; // x, z, shore radius of each island
+  uniform vec3 uIsland0; // x, z, shore radius of each of the four islands
+  uniform vec3 uIsland1;
+  uniform vec3 uIsland2;
+  uniform vec3 uIsland3;
   uniform float uFogNear;
   uniform float uFogFar;
   varying float vHeight;
@@ -66,6 +69,11 @@ const FRAGMENT = `
     return g;
   }
 
+  // distance from this point of the sea to the shore of one island (negative = under the island)
+  float shoreDist(vec3 island) {
+    return length(vWorld.xz - island.xy) - island.z;
+  }
+
   void main() {
     // Fine ripples fade with distance, so the far sea is calm and does not shimmer
     float detail = 1.0 - smoothstep(120.0, 700.0, vDist);
@@ -78,19 +86,16 @@ const FRAGMENT = `
 
     float facing = clamp(dot(N, V), 0.0, 1.0);
 
-    // Distance from the nearest island shore (negative = under the island)
-    float shore = 100000.0;
-    for (int i = 0; i < 4; i++) {
-      shore = min(shore, length(vWorld.xz - uIslands[i].xy) - uIslands[i].z);
-    }
+    // Distance from the nearest island shore
+    float shore = min(min(shoreDist(uIsland0), shoreDist(uIsland1)), min(shoreDist(uIsland2), shoreDist(uIsland3)));
     float shallow = 1.0 - smoothstep(0.0, 70.0, shore);
 
     // Water colour: deep when looked at from the side, lighter when looked straight down
     vec3 body = mix(uColorDeep, uColorShallow, facing * facing * 0.55 + clamp(vHeight * 0.12, 0.0, 0.2));
 
     // Slow, wide patches of lighter and darker water so the open sea is never one flat colour
-    float patch = 0.5 + 0.5 * sin(vWorld.x * 0.011 + sin(vWorld.z * 0.013) * 2.0) * sin(vWorld.z * 0.009 + uTime * 0.05);
-    body *= 0.85 + 0.3 * patch;
+    float blotch = 0.5 + 0.5 * sin(vWorld.x * 0.011 + sin(vWorld.z * 0.013) * 2.0) * sin(vWorld.z * 0.009 + uTime * 0.05);
+    body *= 0.85 + 0.3 * blotch;
 
     // Clear turquoise lagoon water around the islands
     body = mix(body, uLagoon, shallow * 0.8);
@@ -139,10 +144,9 @@ const FRAGMENT = `
 export function setOceanIslands(ocean: THREE.Mesh, islands: { x: number; z: number; r: number }[]): void {
   const mat = ocean.userData.waterMaterial as THREE.ShaderMaterial | undefined;
   if (!mat) return;
-  const list = mat.uniforms.uIslands.value as THREE.Vector3[];
-  list.forEach((v, i) => {
+  [mat.uniforms.uIsland0, mat.uniforms.uIsland1, mat.uniforms.uIsland2, mat.uniforms.uIsland3].forEach((u, i) => {
     const it = islands[i];
-    if (it) v.set(it.x, it.z, it.r); else v.set(1e6, 1e6, 0); // unused slot: far away
+    if (it) (u.value as THREE.Vector3).set(it.x, it.z, it.r); else (u.value as THREE.Vector3).set(1e6, 1e6, 0); // unused slot: far away
   });
 }
 
@@ -156,7 +160,10 @@ export function createOcean(size: number = 2000): THREE.Mesh {
     uColorShallow: { value: new THREE.Color(0x2f86c0) },
     uLagoon: { value: new THREE.Color(0x2fc4c0) },
     // x, z, shore radius: the four islands of the Ocean World (see `configs` in WorldBuilder.ts)
-    uIslands: { value: [new THREE.Vector3(0, 0, 54), new THREE.Vector3(350, -200, 54), new THREE.Vector3(-300, 150, 54), new THREE.Vector3(250, 300, 54)] },
+    uIsland0: { value: new THREE.Vector3(0, 0, 54) },
+    uIsland1: { value: new THREE.Vector3(350, -200, 54) },
+    uIsland2: { value: new THREE.Vector3(-300, 150, 54) },
+    uIsland3: { value: new THREE.Vector3(250, 300, 54) },
     uSunColor: { value: new THREE.Color(0xfff6d8) },
     uSunDir: { value: new THREE.Vector3(200, 300, 100).normalize() }, // same place as the light in createSkyAndLights
     uHorizon: { value: new THREE.Color(0x87ceeb) },                    // same as the scene background and fog
@@ -175,7 +182,10 @@ export function createOcean(size: number = 2000): THREE.Mesh {
     depthWrite: false,
   });
 
-  const mesh = new THREE.Mesh(geo, mat);
+  // If the shader ever fails to compile on a phone, show a simple lit sea instead of an empty one (and show the error)
+  const fallback = new THREE.MeshPhongMaterial({ color: 0x1d6fa5, specular: 0x88aacc, shininess: 90, transparent: true, opacity: 0.93 });
+
+  const mesh: THREE.Mesh = new THREE.Mesh(geo, mat);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = -3;
   mesh.name = 'ocean-water';
@@ -184,7 +194,8 @@ export function createOcean(size: number = 2000): THREE.Mesh {
   // The sea follows the scene's sky: horizon colour, fog distance, sun and time of day are read every frame,
   // so day, sunset and night change it without any extra code in the page.
   const sky = createSkyState();
-  mesh.onBeforeRender = (_renderer, scene) => {
+  mesh.onBeforeRender = (renderer, scene) => {
+    guardShader(renderer, 'uIsland0', 'sea', () => { mesh.material = fallback; });
     readSky(scene, sky);
     uniforms.uHorizon.value.copy(sky.horizon);
     uniforms.uZenith.value.copy(sky.zenith);
@@ -201,7 +212,7 @@ export function createOcean(size: number = 2000): THREE.Mesh {
 export function createSkyAndLights(scene: THREE.Scene): void {
   scene.background = new THREE.Color(0x87CEEB);
   scene.fog = new THREE.Fog(0x87CEEB, 500, 1500);
-  scene.add(createSkyDome(2600)); // gradient sky that follows day / sunset / night
+  scene.add(createSkyDome(2600)); // sky, moon and birds; follows day / sunset / night / rain
 
   const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.7);
   hemiLight.position.set(0, 200, 0);

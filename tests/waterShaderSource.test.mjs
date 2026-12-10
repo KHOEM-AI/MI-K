@@ -44,9 +44,19 @@ test('no bare integer literals (GLSL does not convert int to float); only loop c
 });
 
 test('the four islands have valid shore data and the sea can be moved to other islands', () => {
-  const list = mat.uniforms.uIslands.value;
-  assert.equal(list.length, 4);
-  for (const v of list) assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && v.z > 0);
+  for (const n of ['uIsland0', 'uIsland1', 'uIsland2', 'uIsland3']) {
+    const v = mat.uniforms[n].value;
+    assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && v.z > 0, n);
+  }
+});
+
+test('no GLSL reserved word is used as a name (a phone compiler refuses the whole shader, and the sea disappears)', () => {
+  const reserved = new Set(['patch', 'sample', 'subroutine', 'common', 'partition', 'active', 'asm', 'class', 'union', 'enum', 'typedef', 'template', 'this', 'packed', 'goto', 'inline', 'noinline', 'volatile', 'public', 'static', 'extern', 'external', 'interface', 'long', 'short', 'half', 'fixed', 'unsigned', 'superp', 'input', 'output', 'filter', 'sizeof', 'cast', 'namespace', 'using', 'resource', 'smooth', 'flat', 'centroid', 'layout']);
+  for (const src of [V, F]) {
+    const words = strip(src).match(/\b[A-Za-z_]\w*\b/g) || [];
+    const bad = [...new Set(words.filter((w) => reserved.has(w)))];
+    assert.deepEqual(bad, [], 'reserved words used: ' + bad.join(', '));
+  }
 });
 
 test('the scene fog and the water haze use the same horizon colour', () => {

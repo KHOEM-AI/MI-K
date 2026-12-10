@@ -237,7 +237,7 @@ export default function Village3D() {
     sceneRef.current = scene;
     scene.background = new THREE.Color("#87ceeb");
     scene.fog = new THREE.Fog("#87ceeb", 250, 700);
-    scene.add(createSkyDome(1800)); // gradient sky; follows the day / night colour of the fog
+    scene.add(createSkyDome(1700, { birds: { altitude: 85, orbit: 130, size: 5, count: 7 } })); // sky, moon, birds
 
     const camera = new THREE.PerspectiveCamera(
       55,

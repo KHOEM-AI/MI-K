@@ -5,7 +5,7 @@ import * as THREE from 'three';
 // so the sea, the sky dome and the clouds all follow the time of day without any extra wiring.
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-const smooth = (e0: number, e1: number, x: number) => {
+export const smooth = (e0: number, e1: number, x: number) => {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -18,6 +18,7 @@ export interface SkyState {
   sunDir: THREE.Vector3;  // unit vector toward the sun = the scene's directional light
   day: number;            // 1 = bright day, 0 = night
   warm: number;           // 0 = day, 1 = deep sunset
+  storm: number;          // 0 = clear, 1 = raining (eased); read from the scene's 'rain' object
   fogNear: number;
   fogFar: number;
 }
@@ -30,6 +31,7 @@ export function createSkyState(): SkyState {
     sunDir: new THREE.Vector3(200, 300, 100).normalize(),
     day: 1,
     warm: 0,
+    storm: 0,
     fogNear: 500,
     fogFar: 1500,
   };
@@ -53,6 +55,18 @@ export function readSky(root: THREE.Object3D | null, out: SkyState): SkyState {
   out.warm = clamp(((h.r - h.b) / Math.max(h.r, 0.001)) * 1.2, 0, 1);
   out.zenith.copy(h).lerp(tmp.copy(DEEP_SKY).multiplyScalar(out.day), 0.65);
   out.sun.set(1.0, 0.96, 0.85).lerp(tmp.copy(h).multiplyScalar(1 / Math.max(h.r, h.g, h.b, 0.0001)), out.warm * 0.8);
+
+  // Rain: while the scene's 'rain' object is visible the sky turns grey and heavy (eased in and out)
+  const rain = scene.children.find((c) => c.name === 'rain');
+  out.storm += ((rain && rain.visible ? 1 : 0) - out.storm) * 0.04;
+  const st = out.storm;
+  if (st > 0.001) {
+    const grey = lum * 0.45;
+    out.horizon.lerp(tmp.setRGB(grey * 0.95, grey, grey * 1.08), 0.75 * st);
+    out.zenith.lerp(tmp.setRGB(grey * 0.55, grey * 0.6, grey * 0.7), 0.8 * st);
+    out.sun.multiplyScalar(1 - 0.7 * st);
+    out.day *= 1 - 0.4 * st;
+  }
   if (fog && 'near' in fog) { out.fogNear = fog.near; out.fogFar = fog.far; }
 
   const light = scene.children.find((c) => (c as THREE.DirectionalLight).isDirectionalLight) as THREE.DirectionalLight | undefined;
@@ -72,7 +86,7 @@ function valueNoise(x: number, y: number, seed: number): number {
   const a = hash(ix, iy, seed), b = hash(ix + 1, iy, seed), c = hash(ix, iy + 1, seed), d = hash(ix + 1, iy + 1, seed);
   return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
 }
-function fbm(x: number, y: number, seed: number): number {
+export function fbm(x: number, y: number, seed: number): number {
   let v = 0, amp = 0.5, f = 1;
   for (let o = 0; o < 4; o++) { v += amp * valueNoise(x * f, y * f, seed + o * 17); amp *= 0.5; f *= 2.1; }
   return v / 0.9375;
@@ -126,9 +140,13 @@ const TONES: [number[], number[]][] = [
   [[0.86, 0.90, 0.96], [1.00, 0.62, 0.46]],
   [[1.00, 1.00, 1.00], [1.00, 0.82, 0.64]],
 ];
-function setTone(m: THREE.SpriteMaterial, tier: number, bright: number, warm: number): void {
+const STORM_TONES: number[][] = [[0.26, 0.28, 0.33], [0.34, 0.37, 0.42], [0.46, 0.49, 0.55]];
+function setTone(m: THREE.SpriteMaterial, tier: number, bright: number, warm: number, storm = 0): void {
   const [d, s] = TONES[tier];
-  m.color.setRGB((d[0] + (s[0] - d[0]) * warm) * bright, (d[1] + (s[1] - d[1]) * warm) * bright, (d[2] + (s[2] - d[2]) * warm) * bright);
+  const t = STORM_TONES[tier];
+  const mixc = (i: number) => (d[i] + (s[i] - d[i]) * warm) * bright * (1 - storm) + t[i] * (0.4 + 0.6 * bright) * storm;
+  m.color.setRGB(mixc(0), mixc(1), mixc(2));
+  m.opacity = OPACITY[tier] + (1 - OPACITY[tier]) * storm * 0.8;
 }
 
 const sky = createSkyState();
@@ -140,7 +158,7 @@ export function updateCloudLighting(obj: THREE.Object3D | null): void {
   const bright = 0.1 + 0.9 * sky.day;
   for (const variant of pool) {
     if (!variant) continue;
-    variant.forEach((m, tier) => { if (m) setTone(m, tier, bright, sky.warm); });
+    variant.forEach((m, tier) => { if (m) setTone(m, tier, bright, sky.warm, sky.storm); });
   }
 }
 
@@ -190,7 +208,142 @@ export function createCloudField(count = 16, o: CloudFieldOptions = {}, rand: ()
   return field;
 }
 
-/* ------------------------------------------------------------------ the sky dome */
+/* ------------------------------------------------------------------ never lose the sea or the sky to a shader error */
+type Guard = { marker: string; label: string; fail: () => void };
+const guards = new WeakMap<object, Guard[]>();
+
+/** Shows the shader error on screen (red box) and in the console, so a failure is visible and can be reported. */
+export function showShaderError(label: string, log: string): void {
+  console.error('[shader] ' + label + ' failed, a simple fallback is used instead:', log);
+  if (typeof document === 'undefined') return;
+  const el = document.createElement('div');
+  el.textContent = 'Shader error (' + label + '): ' + log.slice(0, 400);
+  el.style.cssText = 'position:fixed;left:6px;right:6px;bottom:60px;z-index:99999;padding:6px 8px;border-radius:6px;background:rgba(160,20,20,.92);color:#fff;font:11px/1.3 monospace;white-space:pre-wrap;pointer-events:none';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 60000);
+}
+
+/**
+ * Registers a fallback for a custom shader. When three.js reports a shader that contains `marker` failed to compile,
+ * `onFail` is called (swap in a simple material) and the error text is shown. Safe to call every frame.
+ */
+export function guardShader(renderer: THREE.WebGLRenderer | null | undefined, marker: string, label: string, onFail: () => void): void {
+  const dbg = (renderer as unknown as { debug?: { onShaderError?: unknown } } | null | undefined)?.debug;
+  if (!renderer || !dbg) return;
+  const existing = guards.get(renderer);
+  if (existing) {
+    if (!existing.some((g) => g.marker === marker)) existing.push({ marker, label, fail: onFail });
+    return;
+  }
+  const list: Guard[] = [{ marker, label, fail: onFail }];
+  guards.set(renderer, list);
+  const previous = dbg.onShaderError as ((...a: unknown[]) => void) | null | undefined;
+  dbg.onShaderError = (gl: WebGLRenderingContext, program: WebGLProgram, vs: WebGLShader, fs: WebGLShader) => {
+    if (previous) previous(gl, program, vs, fs);
+    const src = gl.getShaderSource(fs) ?? '';
+    const log = [gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(program)].filter(Boolean).join(' | ');
+    for (const g of list) if (src.includes(g.marker)) { g.fail(); showShaderError(g.label, log); }
+  };
+}
+
+/* ------------------------------------------------------------------ the moon */
+/** RGBA pixels of the moon: a pale disc with darker seas and a soft glow around it. */
+export function makeMoonTextureData(size = 128, seed = 5): Uint8Array {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = ((x + 0.5) / size) * 2 - 1, v = ((y + 0.5) / size) * 2 - 1;
+      const r = Math.hypot(u, v);
+      const disc = 1 - smooth(0.40, 0.44, r);                       // sharp edge of the moon
+      const glow = Math.pow(1 - smooth(0.42, 1.0, r), 2.2) * 0.35;   // soft halo
+      const maria = smooth(0.45, 0.65, fbm(u * 2.2 + 3, v * 2.2 + 3, seed));
+      const shade = 1 - 0.20 * maria - 0.18 * smooth(0.15, 0.42, r); // darker seas, slightly darker toward the rim
+      const a = Math.max(disc, glow);
+      const i = (y * size + x) * 4;
+      const k = disc > 0.5 ? shade : 1;
+      data[i] = Math.round(236 * k); data[i + 1] = Math.round(240 * k); data[i + 2] = Math.round(250 * k);
+      data[i + 3] = Math.round(a * 255);
+    }
+  }
+  return data;
+}
+
+/* ------------------------------------------------------------------ birds */
+/** RGBA pixels of a bird seen from far away: two wings in a V, raised (0) or lowered (1). */
+export function makeBirdTextureData(size = 48, wing: 0 | 1 = 0): Uint8Array {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = ((x + 0.5) / size) * 2 - 1;          // -1..1 across the wings
+      const v = 1 - ((y + 0.5) / size) * 2;          // up is +
+      const ax = Math.abs(u);
+      const curve = (wing === 0 ? 0.55 : -0.25) * Math.pow(ax, 1.15) - 0.06; // wing height at this x
+      const thick = 0.13 * (1 - ax * 0.55) + 0.02;
+      const d = Math.abs(v - curve);
+      let a = 1 - smooth(thick * 0.55, thick, d);
+      a *= 1 - smooth(0.8, 1.0, ax);                 // wing tips fade
+      a = Math.max(a, (1 - smooth(0.05, 0.16, Math.hypot(u * 1.6, v + 0.02))) * 0.95); // body
+      const i = (y * size + x) * 4;
+      data[i] = 28; data[i + 1] = 30; data[i + 2] = 36; data[i + 3] = Math.round(clamp(a, 0, 1) * 255);
+    }
+  }
+  return data;
+}
+
+const birdMats: THREE.SpriteMaterial[] = [];
+function birdMaterial(wing: 0 | 1): THREE.SpriteMaterial {
+  if (!birdMats[wing]) {
+    const t = new THREE.DataTexture(makeBirdTextureData(48, wing), 48, 48, THREE.RGBAFormat);
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearFilter;
+    t.generateMipmaps = false;
+    t.needsUpdate = true;
+    birdMats[wing] = new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false, opacity: 0.9 });
+  }
+  return birdMats[wing];
+}
+
+export interface BirdOptions { count?: number; altitude?: number; orbit?: number; size?: number }
+
+/** A small flock in a V, far away. Positions are set by updateBirds(). */
+export function createBirdFlock(o: BirdOptions = {}): THREE.Group {
+  const { count = 9, altitude = 260, orbit = 450, size = 16 } = o;
+  const g = new THREE.Group();
+  g.name = 'birds';
+  g.userData = { altitude, orbit, size };
+  for (let i = 0; i < count; i++) {
+    const s = new THREE.Sprite(birdMaterial(0));
+    s.scale.set(size, size, 1);
+    g.add(s);
+  }
+  updateBirds(g, 0, 1, 0);
+  return g;
+}
+
+/** Moves the flock along a slow circle, flaps the wings, and hides it at night and in rain. t = seconds. */
+export function updateBirds(g: THREE.Group, t: number, day: number, storm: number): void {
+  const { altitude, orbit, size } = g.userData as { altitude: number; orbit: number; size: number };
+  const fade = clamp(day * 3 - 0.4, 0, 1) * (1 - storm);
+  g.visible = fade > 0.02;
+  for (const m of birdMats) if (m) m.opacity = 0.9 * fade;
+  const a = t * 0.045 + 1.3;
+  const cx = Math.cos(a), cz = Math.sin(a);
+  const tx = -Math.sin(a), tz = Math.cos(a);       // direction of flight
+  g.children.forEach((c, i) => {
+    const k = Math.ceil(i / 2);
+    const side = i === 0 ? 0 : i % 2 ? 1 : -1;
+    const back = k * size * 0.9;
+    const across = side * k * size * 1.3 + Math.sin(t * 0.9 + i) * size * 0.15;
+    c.position.set(
+      cx * orbit - tx * back - tz * across,
+      altitude + Math.sin(a * 3 + i * 0.4) * size * 0.4 + Math.sin(t * 1.7 + i) * size * 0.25,
+      cz * orbit - tz * back + tx * across
+    );
+    (c as THREE.Sprite).material = birdMaterial(Math.sin(t * 8 + i * 0.9) > 0 ? 0 : 1);
+  });
+}
+
+/* ------------------------------------------------------------------ the sky dome (with moon and birds) */
 const DOME_VERTEX = `
   varying vec3 vDir;
   void main() {
@@ -225,8 +378,13 @@ const DOME_FRAGMENT = `
   }
 `;
 
-/** A big gradient sky around the scene. Follows the time of day by itself. Keep `radius` below the camera far plane. */
-export function createSkyDome(radius = 2600): THREE.Mesh {
+export interface SkyDomeOptions { birds?: BirdOptions | false }
+
+/**
+ * A big gradient sky around the scene, with a moon at night and a flock of birds by day.
+ * Follows the time of day and the rain by itself. Keep `radius` below the camera far plane.
+ */
+export function createSkyDome(radius = 2600, o: SkyDomeOptions = {}): THREE.Mesh {
   const state = createSkyState();
   const uniforms = {
     uHorizon: { value: new THREE.Color().copy(state.horizon) },
@@ -243,17 +401,39 @@ export function createSkyDome(radius = 2600): THREE.Mesh {
     depthWrite: false,
     fog: false,
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 16), mat);
+  const fallback = new THREE.MeshBasicMaterial({ color: 0x87ceeb, side: THREE.BackSide, depthWrite: false, fog: false });
+  const mesh: THREE.Mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 16), mat);
   mesh.name = 'sky-dome';
   mesh.renderOrder = -1000;
   mesh.frustumCulled = false;
-  mesh.onBeforeRender = (_renderer, scene) => {
+
+  // the moon
+  const moonTex = new THREE.DataTexture(makeMoonTextureData(128, 5), 128, 128, THREE.RGBAFormat);
+  moonTex.magFilter = THREE.LinearFilter;
+  moonTex.minFilter = THREE.LinearFilter;
+  moonTex.generateMipmaps = false;
+  moonTex.needsUpdate = true;
+  const moonMat = new THREE.SpriteMaterial({ map: moonTex, transparent: true, depthWrite: false, fog: false, opacity: 0 });
+  const moon = new THREE.Sprite(moonMat);
+  moon.name = 'moon';
+  moon.position.set(-0.5, 0.52, -0.45).normalize().multiplyScalar(radius * 0.85);
+  moon.scale.set(radius * 0.09, radius * 0.09, 1);
+  mesh.add(moon);
+
+  // the birds
+  const birds = o.birds === false ? null : createBirdFlock(o.birds ?? {});
+  if (birds) mesh.add(birds);
+
+  mesh.onBeforeRender = (renderer, scene) => {
+    guardShader(renderer, 'vDir', 'sky', () => { mesh.material = fallback; });
     readSky(scene, state);
     uniforms.uHorizon.value.copy(state.horizon);
     uniforms.uZenith.value.copy(state.zenith);
     uniforms.uSunColor.value.copy(state.sun);
     uniforms.uSunDir.value.copy(state.sunDir);
     uniforms.uDay.value = state.day;
+    moonMat.opacity = (1 - smooth(0.05, 0.35, state.day)) * (1 - state.storm);
+    if (birds) updateBirds(birds, performance.now() / 1000, state.day, state.storm);
   };
   return mesh;
 }
