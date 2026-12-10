@@ -1,3 +1,4 @@
+import type * as T from "three";
 import { useEffect, useRef, useState } from "react";
 import type { AnimationAction, AnimationMixer, Group, Mesh, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from "three";
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -175,6 +176,8 @@ export default function ModelStudio() {
               const target = e.category === "house" ? 6 : e.category === "tool" ? 1.2 : 2.5;
               fitToView(m, target);
               const car = e.id === "sedan" ? (await import("./carLights")).dressCar(m, gl) : null;
+              const sirenTick = (await import("../siren.js")).createSiren(m);
+              m.traverse((o: any) => { if (o.geometry?.userData.siren) o.onBeforeRender = () => sirenTick(performance.now() / 1000, lampRef.current.siren); });
               if (mine !== seq) return null;
               tickCar = car ? car.tick : null;
               current = car ? car.root : m;
@@ -209,6 +212,59 @@ export default function ModelStudio() {
         };
         apiRef.current = api;
 
+        type WheelRig = { g: T.Object3D; axis: T.Vector3 };
+        let wheelSrc: T.Object3D | null = null;
+        let wheelRigs: WheelRig[] = [];
+        const buildWheels = (root: T.Object3D): WheelRig[] => {
+          root.updateMatrixWorld(true);
+          const sizeOf = (o: T.Object3D) => new T.Box3().setFromObject(o).getSize(new T.Vector3());
+          const centerOf = (o: T.Object3D) => new T.Box3().setFromObject(o).getCenter(new T.Vector3());
+          const rb = new T.Box3().setFromObject(root);
+          const rs = rb.getSize(new T.Vector3());
+          const maxDim = Math.max(rs.x, rs.y, rs.z);
+          const named: T.Object3D[] = [];
+          root.traverse((o) => { if (/wheel|tyre|tire/i.test(o.name)) named.push(o); });
+          const topMost = named.filter((n) => { for (let p = n.parent; p; p = p.parent) if (named.includes(p)) return false; return true; });
+          const expand = (o: T.Object3D): T.Object3D[] => {
+            const s = sizeOf(o);
+            return Math.max(s.x, s.y, s.z) > maxDim * 0.4 && o.children.length ? o.children.flatMap(expand) : [o];
+          };
+          let cands: T.Object3D[] = topMost.flatMap(expand);
+          if (cands.length === 0) {
+            root.traverse((o) => {
+              if (!(o as T.Mesh).isMesh) return;
+              const s = sizeOf(o).toArray().sort((a, b) => a - b);
+              const c = centerOf(o);
+              const round = s[2] > 0 && s[1] / s[2] > 0.8 && s[0] / s[2] < 0.6;
+              if (round && s[2] < maxDim * 0.4 && s[2] > maxDim * 0.06 && c.y < rb.min.y + rs.y * 0.4) cands.push(o);
+            });
+            const kept: T.Object3D[] = [];
+            for (const o of cands) {
+              const c = centerOf(o), s = sizeOf(o);
+              const dup = kept.findIndex((k) => centerOf(k).distanceTo(c) < Math.max(s.x, s.y, s.z) * 0.3);
+              if (dup < 0) kept.push(o);
+              else { const ks = sizeOf(kept[dup]); if (Math.max(s.x, s.y, s.z) > Math.max(ks.x, ks.y, ks.z)) kept[dup] = o; }
+            }
+            cands = kept;
+          }
+          const rigs: WheelRig[] = [];
+          for (const n of cands) {
+            if (!n.parent) continue;
+            const s = sizeOf(n), c = centerOf(n);
+            const idx = s.x <= s.y && s.x <= s.z ? 0 : s.y <= s.z ? 1 : 2;
+            const wAxis = new T.Vector3(idx === 0 ? 1 : 0, idx === 1 ? 1 : 0, idx === 2 ? 1 : 0);
+            const g = new T.Group();
+            g.name = "wheelPivot";
+            n.parent.add(g);
+            g.position.copy(n.parent.worldToLocal(c.clone()));
+            g.updateMatrixWorld(true);
+            g.attach(n);
+            const inv = new T.Matrix4().copy(g.matrixWorld).invert();
+            rigs.push({ g, axis: wAxis.transformDirection(inv) });
+          }
+          return rigs;
+        };
+
         let last = performance.now();
         const frame = (now: number) => {
           raf = requestAnimationFrame(frame);
@@ -217,9 +273,17 @@ export default function ModelStudio() {
           if (autoRef.current) pivot.rotation.y += speedRef.current * dt;
           if (mixer) mixer.update(dt);
           tickCar?.(now / 1000, lampRef.current);
-          if (wheelRef.current) current?.traverse((o) => {
-            if (/wheel/i.test(o.name)) o.rotateOnAxis(new T.Vector3(...((o.userData.axis || [1, 0, 0]) as [number, number, number])), 6 * dt);
-          });
+          if (wheelRef.current && current) {
+            if (wheelSrc !== current) {
+              wheelSrc = current;
+              const ry = pivot.rotation.y;
+              pivot.rotation.y = 0; pivot.updateMatrixWorld(true);
+              wheelRigs = buildWheels(current);
+              pivot.rotation.y = ry; pivot.updateMatrixWorld(true);
+              console.log("WHEELS found:", wheelRigs.length, wheelRigs.map((w) => w.g.children[0]?.name || "(no name)"));
+            }
+            for (const w of wheelRigs) w.g.rotateOnAxis(w.axis, 6 * dt);
+          }
           controls.update();
           gl.render(scene, camera);
         };
