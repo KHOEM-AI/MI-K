@@ -135,11 +135,11 @@ function makeTorsoGeometry(chest: number, waist: number, hip: number): THREE.Buf
 const torsoGeo = (chest: number, waist: number, hip: number) =>
   shared("torso-v2", [chest, waist, hip], () => makeTorsoGeometry(chest, waist, hip));
 
-const matCache = new Map<string, THREE.MeshStandardMaterial>();
-function sharedMat(c: THREE.ColorRepresentation, rough: number, side: THREE.Side): THREE.MeshStandardMaterial {
+const matCache = new Map<string, THREE.MeshPhysicalMaterial>();
+function sharedMat(c: THREE.ColorRepresentation, rough: number, side: THREE.Side): THREE.MeshPhysicalMaterial {
   const key = `${new THREE.Color(c).getHexString()}|${rough}|${side}`;
   let m = matCache.get(key);
-  if (!m) { m = new THREE.MeshStandardMaterial({ color: c, roughness: rough, side }); matCache.set(key, m); }
+  if (!m) { m = new THREE.MeshPhysicalMaterial({ color: c, roughness: rough, side, sheen: 0.4, sheenRoughness: 0.65, sheenColor: new THREE.Color(0xffd9c4) }); matCache.set(key, m); }
   return m;
 }
 
@@ -174,7 +174,7 @@ export function createHumanFigure(o: HumanOpts = {}): THREE.Group {
   const S = (o.height ?? 2.3) / M;
   const lite = !!o.lite;
   const mat = (c: Col, r: number, side: THREE.Side = THREE.FrontSide) => sharedMat(c, r, side);
-  const skin = mat(o.skin ?? 0xc99672, 0.55);
+  const skin = mat(o.skin ?? 0xd29b76, 0.48);
   const top = mat(o.shirt ?? 0x3498db, 0.8, THREE.DoubleSide);
   const bottom = mat(o.pants ?? 0x2c3e50, 0.85, THREE.DoubleSide);
   const hairM = mat(o.hair ?? 0x15110e, 0.42);
