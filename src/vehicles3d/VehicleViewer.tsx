@@ -3,7 +3,7 @@ import type { AnimationAction, AnimationMixer, Group, Material, Mesh, Object3D, 
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VEHICLES, vehicleById } from "./vehicles.mjs";
-import { buildVehicle } from "./proceduralVehicle";
+import { buildVariant } from "./vehicleVariants";
 import { TabIcon } from "./icons";
 import {
   CAMERA_PRESETS, LED_MODES, cameraPreset, fitDistance, guessBodyMaterial, isGlb, isLedName, isOneShotClip, isWheelName, turntableAngle,
@@ -187,7 +187,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
       },
       // a simple built-in car, used when there is no .glb yet
       async procedural(key) {
-        return api.adopt({ scene: buildVehicle(THREE, key), animations: [] } as unknown as GLTF);
+        return api.adopt({ scene: buildVariant(THREE, key), animations: [] } as unknown as GLTF);
       },
       async adopt(gltf) {
         freeModel();
