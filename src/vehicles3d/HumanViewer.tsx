@@ -28,6 +28,7 @@ const PEOPLE: Person[] = [
   { id: "businesswoman", name: "លីហ្សា", role: "Businesswoman", desc: "អ្នកជំនួញស្ត្រី សម្លៀកបំពាក់ទាន់សម័យ", female: true, height: 168, skin: 0xd0a07c, top: 0x7a2d63, bottom: 0x24202c, hair: 0x120d0b, skirt: true, longHair: true, longSleeves: true },
   { id: "student", name: "ហ្សា", role: "Student", desc: "និស្សិតស្រី សម្លៀកបំពាក់ធម្មតា", female: true, height: 162, skin: 0xd1a27d, top: 0xf4f6f8, bottom: 0x1b2f5e, hair: 0x120d0b, skirt: true, longHair: true },
   { id: "nurse", name: "ស្រីពៅ", role: "Nurse", desc: "គិលានុបដ្ឋាយិកា សម្លៀកបំពាក់ពេទ្យ", female: true, height: 166, skin: 0xcf9f7b, top: 0x7fd0e0, bottom: 0x7fd0e0, hair: 0x120d0b, bun: true },
+  { id: "woman-imageto3d", name: "ស្រី", role: "Woman", desc: "តួស្រីពិត អាវយឺតស ខោខ្លីជីន ស្រោមជើងឆ្នូតខៀវ", female: true, height: 167, skin: 0xd9a77f, top: 0xf4f6f8, bottom: 0x3f6fa8, hair: 0x4a2f1f, longHair: true },
 ];
 
 interface Rig {

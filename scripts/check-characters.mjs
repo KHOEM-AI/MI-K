@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const IDS = ["businessman", "fashion-model", "doctor", "businesswoman", "student", "nurse"]; // same ids as PEOPLE in HumanViewer.tsx
+export const IDS = ["businessman", "fashion-model", "doctor", "businesswoman", "student", "nurse", "woman-imageto3d"]; // same ids as PEOPLE in HumanViewer.tsx
 
 // Reads a .glb (bytes) and judges it. Never throws: a bad file gives { ok: false, error }.
 export function analyzeGlb(buf) {
