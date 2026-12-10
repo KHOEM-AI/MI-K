@@ -29,6 +29,10 @@ export default function ModelStudio() {
   const apiRef = useRef<StudioApi | null>(null);
   const autoRef = useRef(true);
   const speedRef = useRef(0.6);
+  const wheelRef = useRef(false);
+  const [wheels, setWheels] = useState(false);
+  const lampRef = useRef({ head: false, siren: false, signal: false });
+  const [lamps, setLamps] = useState(lampRef.current);
   const [ready, setReady] = useState(false);
   const [category, setCategory] = useState<ModelCategory>("animal");
   const [id, setId] = useState<string>(modelsByCategory("animal")[0]?.id || "");
@@ -110,6 +114,7 @@ export default function ModelStudio() {
         resize();
 
         let current: Object3D | null = null;
+        let tickCar: ((t: number, s: { head: boolean; siren: boolean; signal: boolean }) => void) | null = null;
         let mixer: AnimationMixer | null = null;
         let seq = 0;
         const actions = new Map<string, AnimationAction>();
@@ -169,8 +174,11 @@ export default function ModelStudio() {
               const m = gltf.scene;
               const target = e.category === "house" ? 6 : e.category === "tool" ? 1.2 : 2.5;
               fitToView(m, target);
-              pivot.add(m);
-              current = m;
+              const car = e.id === "sedan" ? (await import("./carLights")).dressCar(m, gl) : null;
+              if (mine !== seq) return null;
+              tickCar = car ? car.tick : null;
+              current = car ? car.root : m;
+              pivot.add(current);
               if (gltf.animations.length) mixer = new T.AnimationMixer(m);
               gltf.animations.forEach((clip, i) => { if (mixer) actions.set(clip.name || `clip_${i + 1}`, mixer.clipAction(clip)); });
               return { real: true, clips: [...actions.keys()] };
@@ -208,6 +216,10 @@ export default function ModelStudio() {
           last = now;
           if (autoRef.current) pivot.rotation.y += speedRef.current * dt;
           if (mixer) mixer.update(dt);
+          tickCar?.(now / 1000, lampRef.current);
+          if (wheelRef.current) current?.traverse((o) => {
+            if (/wheel/i.test(o.name)) o.rotateOnAxis(new T.Vector3(...((o.userData.axis || [1, 0, 0]) as [number, number, number])), 6 * dt);
+          });
           controls.update();
           gl.render(scene, camera);
         };
@@ -290,6 +302,16 @@ export default function ModelStudio() {
               <input type="range" min={0.1} max={2} step={0.1} value={speed}
                 onChange={(e) => { const v = Number(e.target.value); setSpeed(v); speedRef.current = v; }} /> {speed.toFixed(1)} rad/s
             </div>
+            {entry.id === "sedan" && ([["head", "💡 ចង្កៀងមុខ"], ["siren", "🚨 ស៊ីរ៉ែន"], ["signal", "🔶 ស៊ីញ៉ូ"]] as const).map(([k, label]) => (
+              <button key={k} type="button" className={cls(lamps[k])} onClick={() => { const n = { ...lamps, [k]: !lamps[k] }; lampRef.current = n; setLamps(n); }}>
+                {label}
+              </button>
+            ))}
+            {category === "vehicle" && (
+              <button type="button" className={cls(wheels)} onClick={() => { wheelRef.current = !wheels; setWheels(!wheels); }}>
+                🛞 កង់វិល · Wheels
+              </button>
+            )}
             <button type="button" className="filter" onClick={() => apiRef.current?.reset()}>
               <TabIcon name="reset" size={16} /> Reset view
             </button>
