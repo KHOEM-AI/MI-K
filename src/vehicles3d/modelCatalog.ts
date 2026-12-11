@@ -55,7 +55,7 @@ export const MODELS: ModelEntry[] = [
   { id: "warehouse-shelves", name: "Warehouse Shelves", khmerName: "ធ្នើរឃ្លាំង",       category: "tool" },
 
   // ─── vehicles (4) ───────────────────────────────────────
-  { id: "sedan",      name: "Sedan",      khmerName: "ឡាន",          category: "vehicle" },
+  { id: "sedan",      name: "Police Car",      khmerName: "រថយន្តប៉ូលីស",          category: "vehicle" },
   { id: "motorcycle", name: "Motorcycle", khmerName: "ម៉ូតូ",         category: "vehicle" },
   { id: "bicycle",    name: "Bicycle",    khmerName: "កង់",          category: "vehicle" },
   { id: "helicopter", name: "Helicopter", khmerName: "ឧទ្ធម្ភាគចក្រ", category: "vehicle" },

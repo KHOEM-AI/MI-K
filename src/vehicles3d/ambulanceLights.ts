@@ -1,7 +1,7 @@
 import * as T from "three";
 // Lamps for the ambulance: 2 white headlights, 2 red/blue siren lamps on the roof, 2 red rear stop lights.
-// New glowing pieces are added as children of the loaded model (its own materials are untouched).
-// Positions come from the model's bounding box (simple and reliable for van shapes).
+// The box is computed in the model's LOCAL space (world positions are converted back), so lamps
+// stay glued to the van even when the model root carries its own transform.
 // If the lamps land on the wrong end of the van, change AMBULANCE_FRONT to -1.
 export const AMBULANCE_FRONT = 1;
 const RED = 0xff1a1a, BLUE = 0x1a5bff, WHITE = 0xfff3d0, DARK = 0x180606, DIMRED = 0x7a0000;
@@ -13,7 +13,20 @@ export interface AmbulanceLights {
 
 export function addAmbulanceLights(m: T.Object3D): AmbulanceLights {
   m.updateMatrixWorld(true);
-  const box = new T.Box3().setFromObject(m);
+  const inv = m.matrixWorld.clone().invert();
+  // sample the model's vertices in local space to get a tight local bounding box
+  const verts: T.Vector3[] = [];
+  m.traverse((o) => {
+    const mesh = o as T.Mesh;
+    if (!mesh.isMesh || mesh.name === "ambulance_lights") return;
+    const p = mesh.geometry.attributes.position;
+    if (!p) return;
+    const step = Math.max(1, Math.floor(p.count / 100000));
+    for (let i = 0; i < p.count; i += step) {
+      verts.push(new T.Vector3().fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld.clone().premultiply(inv)));
+    }
+  });
+  const box = new T.Box3().setFromPoints(verts);
   const size = box.getSize(new T.Vector3());
   const ctr = box.getCenter(new T.Vector3());
   const L: "x" | "z" = size.x >= size.z ? "x" : "z";
@@ -45,11 +58,11 @@ export function addAmbulanceLights(m: T.Object3D): AmbulanceLights {
 
   for (const s of [-1, 1]) {
     // headlights: low on the front face, slightly beyond it so they are not hidden inside the body
-    lamp(d, len * 0.045, len * 0.09, at(front + d * 0.55, h * 0.3, s * wid * 0.31), WHITE, WHITE, 0);
+    lamp(d, len * 0.03, len * 0.06, at(front + d * 0.15, h * 0.24, s * wid * 0.22), WHITE, WHITE, 0);
     // rear stop lights: on the rear face
-    lamp(d, len * 0.045, len * 0.09, at(rear - d * 0.55, h * 0.34, s * wid * 0.36), RED, DIMRED, 0);
+    lamp(d, len * 0.028, len * 0.05, at(rear - d * 0.1, h * 0.42, s * wid * 0.4), RED, DIMRED, 0);
     // roof siren lamps: red and blue take turns
-    lamp(len * 0.06, d * 1.4, len * 0.08, at(s * len * 0.26, h + d * 0.75, s * wid * 0.24), s > 0 ? BLUE : RED, DARK, s > 0 ? 1 : 0);
+    lamp(len * 0.07, d * 1.4, len * 0.09, at(len * 0.02, h + d * 0.75, s * wid * 0.16), s > 0 ? BLUE : RED, DARK, s > 0 ? 1 : 0);
   }
 
   m.add(group);

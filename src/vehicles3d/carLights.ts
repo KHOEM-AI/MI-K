@@ -38,7 +38,8 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
     root.add(mesh);
     return { mat, mesh };
   };
-  const WR = 0.058, WDY = 0.016; // wheel ring radius and height, fractions of car length
+  const WR = 0.054, WDY = 0.016; // wheel ring radius and height, fractions of car length
+  const WBLADES = 5, WSWEEP = -1.1; // turbine blade count and swirl (radians; negative = other direction)
   const tails: T.MeshStandardMaterial[] = [];
   const beams: T.SpotLight[] = [];
   for (const s of [-1, 1]) {
@@ -61,25 +62,31 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
         const vl = v[L] * FRONT;
         if (v.y < len * 0.012 && vl * f > 0 && v[W] * s > wid * 0.25) { min = Math.min(min, vl); max = Math.max(max, vl); }
       }
-      const cl = min <= max ? (min + max) / 2 : f * len * 0.31, cy = len * (0.085 + WDY);
+      const cl = (min <= max ? (min + max) / 2 : f * len * 0.31) - (f > 0 ? len * 0.085 : 0), cy = len * (0.085 + WDY);
       let face = 0;
       for (const v of verts)
         if (Math.hypot(v[L] * FRONT - cl, v.y - cy) < len * 0.05) face = Math.max(face, v[W] * s);
-      const ring = glow(new T.TorusGeometry(len * WR, 0.008, 8, 40), 0x0088ff, at(cl, cy, s * ((face || wid / 2) + 0.008)), 2).mesh;
-      { const m = ring.material as T.MeshStandardMaterial; m.color.set(0xe8eef5); m.emissive.set(0x1a222c); m.emissiveIntensity = 0.4; m.metalness = 1; m.roughness = 0.12; }
+      const ring = glow(new T.TorusGeometry(len * WR, 0.008, 8, 40), 0x0088ff, at(cl, cy, s * ((face || wid / 2) - 0.004)), 2).mesh;
+      { const m = ring.material as T.MeshStandardMaterial; m.color.set(0xe8eef5); m.emissive.set(0x1a222c); m.emissiveIntensity = 0.4; m.metalness = 1; m.roughness = 0.12; m.envMap = env; m.envMapIntensity = 1.4; }
       if (W === "x") ring.rotation.y = Math.PI / 2;
       const holder = new T.Group(), spin = new T.Group();
       holder.position.copy(ring.position);
       holder.rotation.copy(ring.rotation);
       spin.name = "wheel";
       spin.userData.axis = [0, 0, L === "x" ? -FRONT : FRONT];
-      for (let i = 0; i < 5; i++) {
-        const bar = new T.Mesh(new T.BoxGeometry(0.008, len * WR * 0.96, 0.006), ring.material);
-        const q = (i * Math.PI * 2) / 5;
-        bar.position.set(-Math.sin(q) * len * WR * 0.48, Math.cos(q) * len * WR * 0.48, 0);
-        bar.rotation.z = q;
-        spin.add(bar);
+      const RR = len * WR;
+      for (let i = 0; i < WBLADES; i++) {
+        const q0 = (i * Math.PI * 2) / WBLADES;
+        const pts: T.Vector3[] = [];
+        for (let k = 0; k <= 14; k++) {
+          const u = k / 14, r = RR * (0.12 + 0.86 * u), th = q0 + WSWEEP * u;
+          pts.push(new T.Vector3(-Math.sin(th) * r, Math.cos(th) * r, 0));
+        }
+        spin.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 28, 0.008, 8), ring.material));
       }
+      const hub = new T.Mesh(new T.CylinderGeometry(RR * 0.14, RR * 0.14, 0.012, 20), ring.material);
+      hub.rotation.x = Math.PI / 2;
+      spin.add(hub);
       holder.add(spin);
       root.add(holder);
     }

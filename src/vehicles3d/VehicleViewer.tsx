@@ -1,3 +1,5 @@
+import { addAmbulanceLights } from "./ambulanceLights";
+import type { AmbulanceLights } from "./ambulanceLights";
 import { useEffect, useRef, useState } from "react";
 import type { AnimationAction, AnimationMixer, Group, Material, Mesh, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from "three";
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -32,6 +34,7 @@ type Api = {
   setColor: (material: string, hex: string) => void;
   resetColors: () => void;
   setLed: (mode: string) => number;
+  setLights: (on: boolean) => boolean;
   togglePlay: (clip: string) => boolean;
   view: (name: string) => void;
   snapshot: () => Promise<Blob | null>;
@@ -60,6 +63,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
   const [playing, setPlaying] = useState<Record<string, boolean>>({});
   const [leds, setLeds] = useState(0);
   const [ledMode, setLedMode] = useState("");
+  const [lightsOn, setLightsOn] = useState(false);
   const [wheels, setWheels] = useState(0);
   const [spin, setSpin] = useState(false);
   const [ghost, setGhost] = useState(false);
@@ -148,6 +152,8 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
         const original = new Map<Material, { color?: string; emissive?: string; intensity?: number }>();
         let wheelNodes: Object3D[] = [];
         let baseY = 0;
+        let lightsFx: AmbulanceLights | null = null;
+        let fxOn = false;
         let doorProgress = 0;
         const ghostState = new Map<Material, { transparent: boolean; opacity: number; depthWrite: boolean; emissive?: string; emissiveIntensity?: number; wireframe?: boolean }>();
         let angle = 0;
@@ -169,7 +175,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
               });
             });
           }
-          floor.visible = false; model = null; mixer = null; actions.clear(); groups.clear(); original.clear(); wheelNodes = [];
+          lightsFx = null; fxOn = false; floor.visible = false; model = null; mixer = null; actions.clear(); groups.clear(); original.clear(); wheelNodes = [];
         };
 
         const place = (name: string) => {
@@ -253,6 +259,13 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
               leds: names.filter(isLedName).length,
               wheels: wheelNodes.length,
             };
+          },
+          setLights(on: boolean) {
+            if (!model) return false;
+            if (on && !lightsFx) lightsFx = addAmbulanceLights(model);
+            fxOn = on;
+            if (lightsFx) lightsFx.group.visible = on;
+            return true;
           },
           clear: () => { ghostState.clear(); freeModel(); },
           setGhostMode(enabled: boolean) {
@@ -372,6 +385,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
             pivot.rotation.y = angle;
           }
           if (mixer) mixer.update(dt);
+          if (lightsFx && fxOn) lightsFx.update(now / 1000);
           if (model) {
             const doors = (model.userData?.doors as Record<string, Group> | undefined) || null;
             if (doors) {
@@ -408,7 +422,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
   }, []);
 
   function applyLoaded(r: { materials: string[]; body: string; clips: string[]; leds: number; wheels: number }) {
-    setMaterials(r.materials); setMaterial(r.body); setClips(r.clips); setPlaying({}); setLeds(r.leds); setLedMode("");
+    setMaterials(r.materials); setMaterial(r.body); setClips(r.clips); setPlaying({}); setLeds(r.leds); setLedMode(""); setLightsOn(false);
     setWheels(r.wheels); setSpin(false); wheelRef.current = false; setHasModel(true);
   }
 
@@ -541,7 +555,8 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
           {materials.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
         <input type="color" disabled={!hasModel || !material} value={color} onChange={(e) => changeColor(e.target.value)} />
-        <button style={soft} disabled={!hasModel} onClick={() => { if (apiRef.current) apiRef.current.resetColors(); setLedMode(""); }}><TabIcon name="reset" size={16} /> ដើម · Reset</button>
+        <button style={lightsOn ? btn : soft} disabled={!hasModel} onClick={() => { const n = !lightsOn; if (apiRef.current && apiRef.current.setLights(n)) setLightsOn(n); }}>🚨 ភ្លើង · Lights</button>
+          <button style={soft} disabled={!hasModel} onClick={() => { if (apiRef.current) apiRef.current.resetColors(); setLedMode(""); }}><TabIcon name="reset" size={16} /> ដើម · Reset</button>
         <div><TabIcon name="bulb" size={18} /> 369 LED{leds === 0 && hasModel ? " (no LED parts found)" : ""}</div>
         {Object.entries(LED_MODES).map(([k, v]) => (
           <button key={k} style={ledMode === k ? btn : soft} disabled={!hasModel} onClick={() => led(k)}>{(v as { n: number }).n} {(v as { label: string }).label}</button>
