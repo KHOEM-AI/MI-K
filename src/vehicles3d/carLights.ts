@@ -62,7 +62,7 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
         const vl = v[L] * FRONT;
         if (v.y < len * 0.012 && vl * f > 0 && v[W] * s > wid * 0.25) { min = Math.min(min, vl); max = Math.max(max, vl); }
       }
-      const cl = (min <= max ? (min + max) / 2 : f * len * 0.31) - (f > 0 ? len * 0.085 : 0), cy = len * (0.085 + WDY);
+      const cl = (min <= max ? (min + max) / 2 : f * len * 0.31) - (f > 0 ? len * 0.077 : 0), cy = len * ((f > 0 ? 0.074 : 0.082) + WDY);
       let face = 0;
       for (const v of verts)
         if (Math.hypot(v[L] * FRONT - cl, v.y - cy) < len * 0.05) face = Math.max(face, v[W] * s);
@@ -77,13 +77,13 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
         .filter(r => r > len * 0.025 && r < len * 0.14)
         .sort((a, b) => a - b);
 
-      const wheelRadius = (tireRadii.length
-        ? tireRadii[Math.floor((tireRadii.length - 1) * 0.90)]
-        : len * 0.054) * 0.78;
+      void tireRadii; const wheelRadius = len * (f > 0 ? 0.064 : 0.062); // front : rear
 
-      const ring = glow(new T.TorusGeometry(wheelRadius, 0.008, 8, 40), 0x0088ff, at(cl, cy, s * ((face || wid / 2) - 0.004)), 2).mesh;
+      const ring = glow(new T.TorusGeometry(wheelRadius, 0.008, 8, 40), 0x0088ff, at(cl, cy, s * len * (f > 0 ? 0.264 : 0.291)), 2).mesh;
       { const m = ring.material as T.MeshStandardMaterial; m.color.set(0xe8eef5); m.emissive.set(0x1a222c); m.emissiveIntensity = 0.4; m.metalness = 1; m.roughness = 0.12; m.envMap = env; m.envMapIntensity = 1.4; }
       if (W === "x") ring.rotation.y = Math.PI / 2;
+      else ring.rotation.x = -s * (f > 0 ? 0.030 : 0.075); // wheel camber
+      void face;
       const holder = new T.Group(), spin = new T.Group();
       holder.position.copy(ring.position);
       holder.rotation.copy(ring.rotation);
@@ -97,7 +97,14 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
           const u = k / 14, r = RR * (0.12 + 0.86 * u), th = q0 + WSWEEP * u;
           pts.push(new T.Vector3(-Math.sin(th) * r, Math.cos(th) * r, 0));
         }
-        spin.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 28, 0.008, 8), ring.material));
+        const bm = (ring.material as T.MeshStandardMaterial).clone();
+        const blade = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 28, 0.008, 8), bm);
+        blade.onBeforeRender = () => {
+          const on = !!(window as any).__wheelGlow;
+          bm.color.set(on ? 0x00bfff : 0xe8eef5); bm.emissive.set(on ? 0x00bfff : 0x1a222c);
+          bm.emissiveIntensity = on ? 1.6 : 0.4; bm.metalness = on ? 0 : 1;
+        };
+        spin.add(blade);
       }
       const hub = new T.Mesh(new T.CylinderGeometry(RR * 0.14, RR * 0.14, 0.012, 20), ring.material);
       hub.rotation.x = Math.PI / 2;

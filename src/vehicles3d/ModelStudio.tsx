@@ -273,6 +273,7 @@ export default function ModelStudio() {
           if (autoRef.current) pivot.rotation.y += speedRef.current * dt;
           if (mixer) mixer.update(dt);
           tickCar?.(now / 1000, lampRef.current);
+          (window as any).__wheelGlow = wheelRef.current;
           if (wheelRef.current && current) {
             if (wheelSrc !== current) {
               wheelSrc = current;
