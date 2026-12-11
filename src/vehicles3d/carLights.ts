@@ -38,7 +38,7 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
     root.add(mesh);
     return { mat, mesh };
   };
-  const WR = 0.054, WDY = 0.016; // wheel ring radius and height, fractions of car length
+  const WDY = 0.016; // wheel ring radius and height, fractions of car length
   const WBLADES = 5, WSWEEP = -1.1; // turbine blade count and swirl (radians; negative = other direction)
   const tails: T.MeshStandardMaterial[] = [];
   const beams: T.SpotLight[] = [];
@@ -66,7 +66,22 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
       let face = 0;
       for (const v of verts)
         if (Math.hypot(v[L] * FRONT - cl, v.y - cy) < len * 0.05) face = Math.max(face, v[W] * s);
-      const ring = glow(new T.TorusGeometry(len * WR, 0.008, 8, 40), 0x0088ff, at(cl, cy, s * ((face || wid / 2) - 0.004)), 2).mesh;
+      // Measure each tire independently from the model vertices.
+      const tireRadii = verts
+        .filter(v =>
+          Math.abs(v[L] * FRONT - cl) < len * 0.10 &&
+          Math.abs(v.y - cy) < len * 0.12 &&
+          v[W] * s > wid * 0.25
+        )
+        .map(v => Math.hypot(v[L] * FRONT - cl, v.y - cy))
+        .filter(r => r > len * 0.025 && r < len * 0.14)
+        .sort((a, b) => a - b);
+
+      const wheelRadius = (tireRadii.length
+        ? tireRadii[Math.floor((tireRadii.length - 1) * 0.90)]
+        : len * 0.054) * 0.78;
+
+      const ring = glow(new T.TorusGeometry(wheelRadius, 0.008, 8, 40), 0x0088ff, at(cl, cy, s * ((face || wid / 2) - 0.004)), 2).mesh;
       { const m = ring.material as T.MeshStandardMaterial; m.color.set(0xe8eef5); m.emissive.set(0x1a222c); m.emissiveIntensity = 0.4; m.metalness = 1; m.roughness = 0.12; m.envMap = env; m.envMapIntensity = 1.4; }
       if (W === "x") ring.rotation.y = Math.PI / 2;
       const holder = new T.Group(), spin = new T.Group();
@@ -74,7 +89,7 @@ export function dressCar(car: T.Object3D, gl: T.WebGLRenderer) {
       holder.rotation.copy(ring.rotation);
       spin.name = "wheel";
       spin.userData.axis = [0, 0, L === "x" ? -FRONT : FRONT];
-      const RR = len * WR;
+      const RR = wheelRadius;
       for (let i = 0; i < WBLADES; i++) {
         const q0 = (i * Math.PI * 2) / WBLADES;
         const pts: T.Vector3[] = [];
