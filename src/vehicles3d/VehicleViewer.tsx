@@ -1,4 +1,5 @@
 import { addAmbulanceLights } from "./ambulanceLights";
+import { addFireTruckLights } from "./fireTruckLights";
 import type { AmbulanceLights } from "./ambulanceLights";
 import { useEffect, useRef, useState } from "react";
 import type { AnimationAction, AnimationMixer, Group, Material, Mesh, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from "three";
@@ -262,7 +263,7 @@ export default function ModelViewer({ onClose }: { onClose?: () => void }) {
           },
           setLights(on: boolean) {
             if (!model) return false;
-            if (on && !lightsFx) lightsFx = addAmbulanceLights(model);
+            if (on && !lightsFx) lightsFx = model.getObjectByName("fire_truck") ? addFireTruckLights(model) : addAmbulanceLights(model);
             fxOn = on;
             if (lightsFx) lightsFx.group.visible = on;
             return true;

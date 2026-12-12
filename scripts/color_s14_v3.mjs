@@ -1,0 +1,90 @@
+import fs from "node:fs";
+const [inp, out] = process.argv.slice(2);
+if (!inp || !out || inp === out) { console.error("usage: node scripts/color_s14_v3.mjs <in.glb> <out.glb> (different files)"); process.exit(1); }
+const f = fs.readFileSync(inp);
+if (f.readUInt32LE(0) !== 0x46546c67) throw new Error("not a GLB");
+const jl = f.readUInt32LE(12), j = JSON.parse(f.slice(20, 20 + jl).toString());
+const bin = f.slice(20 + jl + 8);
+const acc = (i) => { const a = j.accessors[i], v = j.bufferViews[a.bufferView]; return { a, off: (v.byteOffset || 0) + (a.byteOffset || 0) }; };
+if (j.meshes[0].primitives.length !== 1) throw new Error("input is already split into parts; use the grey file");
+const prim = j.meshes[0].primitives[0];
+const ia = acc(prim.indices), pa = acc(prim.attributes.POSITION), na = acc(prim.attributes.NORMAL);
+const cp = (o, n) => bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + n);
+const idx = ia.a.componentType === 5123 ? new Uint16Array(cp(ia.off, ia.a.count * 2)) : new Uint32Array(cp(ia.off, ia.a.count * 4));
+const P = Array.from(new Float32Array(cp(pa.off, pa.a.count * 12))), N = Array.from(new Float32Array(cp(na.off, na.a.count * 12)));
+const WH = [[-0.31, -0.145], [-0.18, -0.145], [-0.06, -0.145], [0.215, -0.145], [0.345, -0.145]], R = 0.056;
+const names = ["BodyPaint", "Glass", "Ladder", "Tyre", "Rim", "Chassis", "Shutter", "Stripe", "Grille"];
+const MAT = {
+  BodyPaint: [[0.75, 0.02, 0.03, 1], 0, 0.4], Glass: [[0.02, 0.035, 0.06, 1], 0.2, 0.05], Ladder: [[0.55, 0.57, 0.6, 1], 0.7, 0.4],
+  Tyre: [[0.015, 0.015, 0.015, 1], 0, 0.95], Rim: [[0.45, 0.46, 0.48, 1], 0.9, 0.35], Chassis: [[0.04, 0.04, 0.045, 1], 0.2, 0.7],
+  Shutter: [[0.3, 0.31, 0.33, 1], 0.7, 0.5], Stripe: [[0.7, 0.55, 0.06, 1], 0, 0.4], Grille: [[0.02, 0.02, 0.025, 1], 0.5, 0.4],
+};
+const cls = (x, y, z, nx, nz) => {
+  let r = "BodyPaint";
+  if (y < -0.105) r = "Chassis";
+  else if (y > -0.06 && y < -0.02 && Math.abs(nz) > 0.7 && Math.abs(z) > 0.11) r = "Stripe";
+  else if (x > -0.12 && x < 0.16 && y > -0.1 && y < 0.03 && Math.abs(nz) > 0.7 && Math.abs(z) > 0.12) r = "Shutter";
+  else if (x > 0.4 && nx > 0.5 && y > -0.095 && y < -0.02 && Math.abs(z) < 0.11) r = "Grille";
+  if (y > 0.12) r = "Ladder";
+  if ((x > 0.36 && y > 0.03 && y < 0.09 && nx > 0.5 && Math.abs(z) < 0.12)) r = "Glass";
+  if (Math.abs(z) > 0.105) for (const [X, Y] of WH) { const d = Math.hypot(x - X, y - Y); if (d < R) r = d < 0.03 ? "Rim" : "Tyre"; }
+  return r;
+};
+const vcls = (v) => cls(P[3 * v], P[3 * v + 1], P[3 * v + 2], N[3 * v], N[3 * v + 2]);
+const faceN = (a, b, c) => {
+  const ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2], vx = P[3 * c] - P[3 * a], vy = P[3 * c + 1] - P[3 * a + 1], vz = P[3 * c + 2] - P[3 * a + 2];
+  const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) + 1e-12;
+  return [nx / l, nz / l];
+};
+const ccls = (a, b, c) => {
+  const [nx, nz] = faceN(a, b, c);
+  return cls((P[3 * a] + P[3 * b] + P[3 * c]) / 3, (P[3 * a + 1] + P[3 * b + 1] + P[3 * c + 1]) / 3, (P[3 * a + 2] + P[3 * b + 2] + P[3 * c + 2]) / 3, nx, nz);
+};
+const mids = new Map();
+const mid = (a, b) => {
+  const k = a < b ? a * 4194304 + b : b * 4194304 + a;
+  let m = mids.get(k); if (m !== undefined) return m;
+  m = P.length / 3;
+  for (let i = 0; i < 3; i++) P.push((P[3 * a + i] + P[3 * b + i]) / 2);
+  const nx = N[3 * a] + N[3 * b], ny = N[3 * a + 1] + N[3 * b + 1], nz = N[3 * a + 2] + N[3 * b + 2], l = Math.hypot(nx, ny, nz) + 1e-12;
+  N.push(nx / l, ny / l, nz / l); mids.set(k, m); return m;
+};
+let tris = []; for (let k = 0; k < idx.length; k += 3) tris.push([idx[k], idx[k + 1], idx[k + 2]]);
+for (let level = 0; level < 2; level++) {
+  const next = [];
+  for (const [a, b, c] of tris) {
+    const ca = vcls(a);
+    if (ca === vcls(b) && ca === vcls(c) && ca === ccls(a, b, c)) { next.push([a, b, c]); continue; }
+    const ab = mid(a, b), bc = mid(b, c), ca2 = mid(c, a);
+    next.push([a, ab, ca2], [ab, b, bc], [ca2, bc, c], [ab, bc, ca2]);
+  }
+  tris = next;
+}
+const groups = Object.fromEntries(names.map((n) => [n, []]));
+for (const [a, b, c] of tris) groups[ccls(a, b, c)].push(a, b, c);
+const nV = P.length / 3, big = nV > 65535;
+const chunks = [], views = [], accs = [], prims = [], mats = [];
+let len = 0;
+const push = (buf, target) => { while (len % 4) { chunks.push(Buffer.alloc(1)); len++; } views.push({ buffer: 0, byteOffset: len, byteLength: buf.length, target }); chunks.push(buf); len += buf.length; return views.length - 1; };
+const pf = new Float32Array(P);
+push(Buffer.from(pf.buffer), 34962); push(Buffer.from(new Float32Array(N).buffer), 34962);
+const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+for (let i = 0; i < nV; i++) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], pf[3 * i + k]); mx[k] = Math.max(mx[k], pf[3 * i + k]); }
+accs.push({ bufferView: 0, componentType: 5126, count: nV, type: "VEC3", min: mn, max: mx }, { bufferView: 1, componentType: 5126, count: nV, type: "VEC3" });
+for (const n of names) {
+  const g = groups[n]; if (!g.length) continue;
+  const bv = push(Buffer.from((big ? new Uint32Array(g) : new Uint16Array(g)).buffer), 34963);
+  accs.push({ bufferView: bv, componentType: big ? 5125 : 5123, count: g.length, type: "SCALAR" });
+  mats.push({ name: n, pbrMetallicRoughness: { baseColorFactor: MAT[n][0], metallicFactor: MAT[n][1], roughnessFactor: MAT[n][2] }, doubleSided: false });
+  prims.push({ attributes: { POSITION: 0, NORMAL: 1 }, indices: accs.length - 1, material: mats.length - 1 });
+  console.log(n, g.length / 3);
+}
+while (len % 4) { chunks.push(Buffer.alloc(1)); len++; }
+const body = Buffer.concat(chunks);
+const g = { asset: { version: "2.0", generator: "KHOEM-AI colour v3" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: "fire_truck", mesh: 0 }], meshes: [{ name: "fire_truck", primitives: prims }], materials: mats, buffers: [{ byteLength: body.length }], bufferViews: views, accessors: accs };
+let js = Buffer.from(JSON.stringify(g)); js = Buffer.concat([js, Buffer.alloc((4 - (js.length % 4)) % 4, 0x20)]);
+const head = Buffer.alloc(12); head.writeUInt32LE(0x46546c67, 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + 8 + js.length + 8 + body.length, 8);
+const h1 = Buffer.alloc(8); h1.writeUInt32LE(js.length, 0); h1.writeUInt32LE(0x4e4f534a, 4);
+const h2 = Buffer.alloc(8); h2.writeUInt32LE(body.length, 0); h2.writeUInt32LE(0x004e4942, 4);
+fs.writeFileSync(out, Buffer.concat([head, h1, js, h2, body]));
+console.log("OK", out, fs.statSync(out).size, "bytes,", nV, "vertices");
